@@ -251,6 +251,7 @@ import moe.melody.music.ui.glass.localGlassTopAppBarContext
 import moe.melody.music.ui.screens.SettingsScreen
 import moe.melody.music.ui.screens.ProfileScreen
 import moe.melody.music.ui.screens.AlbumShelfScreen
+import moe.melody.music.ui.utils.albumShelfRestoreOrientation
 import moe.melody.music.ui.screens.WallpaperScreen
 import moe.melody.music.ui.theme.HyperTheme
 import moe.melody.music.ui.utils.BottomDockInset
@@ -627,12 +628,37 @@ fun MelodyApp() {
 
     val route = navBackStack.lastOrNull() as? MusicRoute
     val albumShelfOpen = route is MusicRoute.AlbumShelf
+    val orientationRestoration = remember { mutableStateOf<Job?>(null) }
     DisposableEffect(context, albumShelfOpen) {
         val activity = context as? Activity
         val previousOrientation = activity?.requestedOrientation
-        if (albumShelfOpen) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val previousRotation = activity?.display?.rotation ?: android.view.Surface.ROTATION_0
+        val rotationLocked = android.provider.Settings.System.getInt(context.contentResolver,
+            android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+        if (albumShelfOpen) {
+            orientationRestoration.value?.cancel()
+            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         onDispose {
-            if (albumShelfOpen && previousOrientation != null) activity.requestedOrientation = previousOrientation
+            if (albumShelfOpen && previousOrientation != null) {
+                // Some devices update the user's locked rotation when an app forces
+                // landscape. First rotate back, then release our temporary override.
+                val stillLocked = android.provider.Settings.System.getInt(context.contentResolver,
+                    android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+                val restore = albumShelfRestoreOrientation(previousOrientation, previousRotation, rotationLocked && stillLocked)
+                activity.requestedOrientation = restore
+                if (restore != previousOrientation) orientationRestoration.value = scope.launch {
+                    for (attempt in 0 until 15) {
+                        if (activity.isDestroyed || activity.requestedOrientation != restore) return@launch
+                        if (activity.display?.rotation == previousRotation) break
+                        delay(100)
+                    }
+                    delay(100)
+                    if (!activity.isDestroyed && activity.requestedOrientation == restore) {
+                        activity.requestedOrientation = previousOrientation
+                    }
+                }
+            }
         }
     }
     fun stampRoute(target: MusicRoute): MusicRoute = when (target) {
@@ -1734,12 +1760,17 @@ fun MelodyApp() {
             }
             entry<MusicRoute.AlbumShelf> {
                 NavPage { pageBackdrop ->
+                    CompositionLocalProvider(
+                        LocalRailContentInset provides { 0.dp },
+                        LocalRailObstructionStart provides { null },
+                    ) {
                     AlbumShelfScreen(onBack = { popRoute() }, backdrop = pageBackdrop,
                         onOpenAlbum = { album ->
                             pushRoute(MusicRoute.Album(name = album.name, artist = album.artist,
                                 albumId = album.albumId, albumMid = album.albumMid, pluginId = album.pluginId,
                                 collectedAlbum = album))
                         })
+                    }
                 }
             }
             entry<MusicRoute.LibraryContent> { current ->
@@ -2464,7 +2495,7 @@ fun MelodyApp() {
             }
         }
 
-        if (wideScreen) {
+        if (wideScreen && !albumShelfOpen) {
             RailSlot(
                 selectedTab = selectedTab,
                 onTabSelected = { index ->
@@ -2508,7 +2539,7 @@ fun MelodyApp() {
                 (dockNavCollapsedWidth + dockGap - dockSearchSlot) / 2 * dockBarShrink
 
             AnimatedVisibility(
-                visible = !selectionActive && route !is MusicRoute.Wallpaper && route !is MusicRoute.CheckUpdate,
+                visible = !selectionActive && !albumShelfOpen && route !is MusicRoute.Wallpaper && route !is MusicRoute.CheckUpdate,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(220)),
                 exit = slideOutVertically(tween(240)) { it / 2 } + fadeOut(tween(160)),
