@@ -1,6 +1,5 @@
 package moe.melody.music.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.format.DateTimeFormatter
-import moe.melody.music.R
+import moe.melody.music.ui.components.MelodyLogo
 import moe.melody.music.music.ListeningStatsStore
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.Song
@@ -76,8 +74,7 @@ fun ProfileScreen(
         item(key = "profile", contentType = "card") {
             ProfileCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Image(painterResource(R.drawable.ic_launcher_foreground), null,
-                        Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color.Black))
+                    MelodyLogo(modifier = Modifier.size(64.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("我的音乐时光", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Text("让喜欢的旋律，留下足迹", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)

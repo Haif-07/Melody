@@ -4,7 +4,6 @@ import androidx.compose.runtime.setValue
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import moe.melody.music.ui.components.MelodyLogo
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -27,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
@@ -55,7 +54,6 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Recording
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -140,10 +138,7 @@ fun AboutAppScreen(onBack: () -> Unit, backdrop: LayerBackdrop) {
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    AboutLogoIcon(
-                        modifier = Modifier.size(82.dp),
-                        backdrop = auroraBackdrop,
-                    )
+                    MelodyLogo(modifier = Modifier.size(82.dp))
                 }
                 AboutLogoTitle(
                     text = "Melody",
@@ -322,34 +317,6 @@ private fun rememberLogoBlend(): List<BlendColorEntry> {
                 BlendColorEntry(Color(0xff1af200), BlurBlendMode.Lab),
             )
         }
-    }
-}
-
-@Composable
-private fun AboutLogoIcon(
-    backdrop: LayerBackdrop,
-    modifier: Modifier = Modifier,
-) {
-    val advanced = LocalAdvancedMaterialEnabled.current
-    if (advanced) {
-        Image(
-            imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
-            contentDescription = null,
-            modifier = modifier.textureBlur(
-                backdrop = backdrop,
-                shape = RoundedCornerShape(24.dp),
-                blurRadius = 150f,
-                colors = BlurDefaults.blurColors(blendColors = rememberLogoBlend()),
-                contentBlendMode = BlendMode.DstIn,
-            ),
-        )
-    } else {
-        Image(
-            imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
-            contentDescription = null,
-            colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground),
-            modifier = modifier,
-        )
     }
 }
 

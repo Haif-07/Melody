@@ -319,7 +319,11 @@ fun ExploreScreen(
     val pullState = rememberPullToRefreshState()
     var refreshing by remember { mutableStateOf(false) }
 
-    val recommendPagerState = rememberPagerState(pageCount = { recommendSongs.size })
+    // Pager may retain an older interval/key callback while its count is updated.
+    // Read the same current snapshot from count, keys and content, including while
+    // AnimatedContent keeps the outgoing Ready section alive during a refresh.
+    val recommendPages by rememberUpdatedState(remember(recommendSongs) { RecommendationPages(recommendSongs) })
+    val recommendPagerState = rememberPagerState(pageCount = { recommendPages.size })
     val recommendationMotion = remember { ValueAnimator.areAnimatorsEnabled() }
     val recommendCovers = remember(recommendSongs, coverRevision) {
         recommendSongs.associate { song ->
@@ -606,11 +610,11 @@ fun ExploreScreen(
                                 pageSpacing = RecommendCardGap,
                                 contentPadding = PaddingValues(horizontal = sidePadding, vertical = 10.dp),
                                 beyondViewportPageCount = 1,
-                                key = { recommendSongs[it].id },
+                                key = { recommendPages.keyAt(it) },
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth().wrapContentHeight(),
                             ) { index ->
-                                val song = recommendSongs.getOrNull(index) ?: return@HorizontalPager
+                                val song = recommendPages.songAt(index) ?: return@HorizontalPager
                                 val coverUrl = recommendCovers[song.id]
                                 val depthOrder by remember(recommendPagerState, index) {
                                     derivedStateOf {
@@ -642,7 +646,10 @@ fun ExploreScreen(
                                     compact = compact,
                                     onMore = { performCardAction { onMore(song) } },
                                     modifier = Modifier.zIndex(depthOrder),
-                                    onClick = { performCardAction { onPlaySongs(recommendSongs, index) } },
+                                    onClick = { performCardAction {
+                                        val pages = recommendPages
+                                        if (pages.songAt(index) != null) onPlaySongs(pages.songs, index)
+                                    } },
                                 )
                             }
                             }

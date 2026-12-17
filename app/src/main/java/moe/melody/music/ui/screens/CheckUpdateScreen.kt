@@ -10,7 +10,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import moe.melody.music.ui.components.MelodyLogo
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -103,7 +103,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.Recording
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -298,14 +297,7 @@ fun CheckUpdateScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .offset(y = 2.dp),
-                            tint = scheme.onBackground,
-                        )
+                        MelodyLogo(modifier = Modifier.size(44.dp).offset(y = 2.dp))
                         Spacer(Modifier.width(9.dp))
                         Text(
                             text = "Melody",
@@ -485,22 +477,7 @@ private fun UpdateCard(info: UpdateInfo) {
                     val iconModifier = Modifier
                         .size(112.dp)
                         .offset(x = -14.dp)
-                    if (advanced) {
-                        Image(
-                            imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
-                            contentDescription = null,
-                            modifier = iconModifier.then(
-                                cardMask(RoundedCornerShape(28.dp), logoBlend),
-                            ),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
-                            contentDescription = null,
-                            modifier = iconModifier,
-                            tint = cardText,
-                        )
-                    }
+                    MelodyLogo(modifier = iconModifier)
                     Spacer(Modifier.height(20.dp))
                     Text(
                         text = "Melody ${info.version}",
