@@ -1,6 +1,15 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+val releaseSigningProperties = Properties().apply {
+    val propertiesFile = rootProject.file("signing/release.properties")
+    if (propertiesFile.isFile) {
+        propertiesFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -25,11 +34,16 @@ android {
 
     signingConfigs {
         create("release") {
-            val keyFile = rootProject.file("signing/melody-release.jks")
+            val keyFile = rootProject.file(
+                releaseSigningProperties.getProperty("storeFile", "signing/melody-release.jks"),
+            )
             storeFile = keyFile
-            storePassword = "hyper123"
-            keyAlias = "hyper"
-            keyPassword = "hyper123"
+            storePassword = providers.environmentVariable("MELODY_KEYSTORE_PASSWORD").orNull
+                ?: releaseSigningProperties.getProperty("storePassword")
+            keyAlias = providers.environmentVariable("MELODY_KEY_ALIAS").orNull
+                ?: releaseSigningProperties.getProperty("keyAlias", "melody")
+            keyPassword = providers.environmentVariable("MELODY_KEY_PASSWORD").orNull
+                ?: releaseSigningProperties.getProperty("keyPassword") ?: storePassword
             enableV1Signing = false
             enableV2Signing = true
             enableV3Signing = false
@@ -43,6 +57,8 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
+            isDebuggable = false
+            isJniDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -98,6 +114,8 @@ android {
 }
 
 composeCompiler {
+    includeSourceInformation.set(false)
+    includeTraceMarkers.set(false)
     stabilityConfigurationFiles.set(listOf(project.layout.projectDirectory.file("compose-stability.conf")))
 }
 

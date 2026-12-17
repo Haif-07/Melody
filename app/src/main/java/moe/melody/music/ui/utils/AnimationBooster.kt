@@ -5,6 +5,7 @@ import android.hardware.display.DisplayManager
 import android.os.PerformanceHintManager
 import android.os.Process
 import android.view.Choreographer
+import android.view.Display
 import android.view.Window
 
 object AnimationBooster {
@@ -20,7 +21,9 @@ object AnimationBooster {
     private var active = false
 
     private var window: Window? = null
-    private var maxRefreshRate = 120f
+    private var maxRefreshRate = 60f
+    private var originalRefreshRate = 0f
+    private var originalDisplayModeId = 0
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -48,15 +51,20 @@ object AnimationBooster {
     fun initialize(context: Context, window: Window? = null) {
         this.window = window
         manager = context.getSystemService(PerformanceHintManager::class.java)
-        val rate = manager?.preferredUpdateRateNanos ?: 0L
-        if (rate > 0L) targetNanos = rate
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val fromDisplays = dm?.displays?.maxOfOrNull { it.refreshRate }?.takeIf { it > 0f }
-        val fromContext = run {
-            @Suppress("DEPRECATION")
-            context.display.refreshRate
-        }.takeIf { it > 0f }
-        maxRefreshRate = maxOf(fromDisplays ?: 0f, fromContext ?: 0f).coerceAtLeast(120f)
+        val display = window?.decorView?.display ?: dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val currentMode = display?.mode
+        maxRefreshRate = display?.supportedModes
+            ?.filter { mode ->
+                currentMode == null ||
+                    (mode.physicalWidth == currentMode.physicalWidth &&
+                        mode.physicalHeight == currentMode.physicalHeight)
+            }
+            ?.maxOfOrNull { it.refreshRate }
+            ?.takeIf { it > 0f } ?: 60f
+        targetNanos = (1_000_000_000.0 / maxRefreshRate).toLong()
+        originalRefreshRate = window?.attributes?.preferredRefreshRate ?: 0f
+        originalDisplayModeId = window?.attributes?.preferredDisplayModeId ?: 0
     }
 
     fun standard(durationMs: Long = 450L) = boost(STANDARD, durationMs)
@@ -92,9 +100,8 @@ object AnimationBooster {
         val w = window ?: return
         try {
             val params = w.attributes
-            val field = params.javaClass.getDeclaredField("frameRate")
-            field.isAccessible = true
-            field.setFloat(params, maxRefreshRate)
+            params.preferredDisplayModeId = 0
+            params.preferredRefreshRate = maxRefreshRate
             w.attributes = params
         } catch (_: Throwable) {
         }
@@ -104,9 +111,8 @@ object AnimationBooster {
         val w = window ?: return
         try {
             val params = w.attributes
-            val field = params.javaClass.getDeclaredField("frameRate")
-            field.isAccessible = true
-            field.setFloat(params, 0f)
+            params.preferredDisplayModeId = originalDisplayModeId
+            params.preferredRefreshRate = originalRefreshRate
             w.attributes = params
         } catch (_: Throwable) {
         }

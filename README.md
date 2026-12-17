@@ -83,7 +83,9 @@ app/build/outputs/apk/debug/app-debug.apk
 app/build/outputs/apk/release/app-release.apk
 ```
 
-Release 签名配置见 `app/build.gradle.kts`。签名文件仅保存在本地，不应提交到仓库。
+Release 已启用 R8 代码优化、混淆和资源压缩，关闭调试开关与 Compose 诊断标记；仅打包 `arm64-v8a`，不包含 Debug 的 UI 工具依赖。
+
+Release 签名使用本地 `signing/release.properties`，配置项为 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`；也可通过 `MELODY_KEYSTORE_PASSWORD`、`MELODY_KEY_ALIAS` 和 `MELODY_KEY_PASSWORD` 环境变量提供签名凭据。默认密钥路径为 `signing/melody-release.jks`。整个 `signing/` 目录已加入 Git 忽略规则，密钥和密码不应提交到仓库。
 
 ### 应用标识与数据目录
 
