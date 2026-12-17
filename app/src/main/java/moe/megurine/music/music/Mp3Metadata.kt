@@ -218,7 +218,7 @@ private fun flacBlockHeader(type: Int, size: Int, last: Boolean): ByteArray {
 
 private fun vorbisComment(meta: DownloadMeta): ByteArray {
     val out = ByteArrayOutputStream()
-    val vendor = "Megurine".toByteArray(Charsets.UTF_8)
+    val vendor = "Melody".toByteArray(Charsets.UTF_8)
     le32(out, vendor.size)
     out.write(vendor)
     val fields = buildList {

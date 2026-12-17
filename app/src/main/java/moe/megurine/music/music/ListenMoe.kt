@@ -412,7 +412,7 @@ internal class ListenMoeGateway(
             append("Connection: Upgrade\r\n")
             append("Sec-WebSocket-Key: ").append(key).append("\r\n")
             append("Sec-WebSocket-Version: 13\r\n")
-            append("User-Agent: Megurine/1.1\r\n")
+            append("User-Agent: Melody/1.1\r\n")
             append("\r\n")
         }
         out.write(request.toByteArray())

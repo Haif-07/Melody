@@ -1,4 +1,4 @@
-# Hyper音乐 - Git 忽略规则
+# Melody - Git 忽略规则
 
 # --- Android / Gradle 构建输出 ---
 /build

@@ -26,10 +26,6 @@ android {
     signingConfigs {
         create("release") {
             val keyFile = rootProject.file("signing/megurine-release.jks")
-            if (!keyFile.exists()) {
-                throw GradleException("缺少签名密钥：${keyFile.absolutePath}")
-            }
-
             storeFile = keyFile
             storePassword = "hyper123"
             keyAlias = "hyper"

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -34,12 +33,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import moe.megurine.music.R
 import moe.megurine.music.ui.effects.glass.AuroraBackground
 import moe.megurine.music.ui.effects.miuix.LocalAdvancedMaterialEnabled
 import moe.megurine.music.ui.effects.miuix.rememberSquircleShape
@@ -149,7 +146,7 @@ fun AboutAppScreen(onBack: () -> Unit, backdrop: LayerBackdrop) {
                     )
                 }
                 AboutLogoTitle(
-                    text = "寻音",
+                    text = "Melody",
                     backdrop = auroraBackdrop,
                     modifier = Modifier
                         .padding(top = 12.dp, bottom = 5.dp)
@@ -191,7 +188,13 @@ fun AboutAppScreen(onBack: () -> Unit, backdrop: LayerBackdrop) {
                         ArrowPreference(
                             title = "项目主页",
                             onClick = {
-                                openUrl(context, "https://github.com/misaka10902/Megurine")
+                                openUrl(context, "https://github.com/Haif-07/Melody")
+                            },
+                        )
+                        ArrowPreference(
+                            title = "问题反馈",
+                            onClick = {
+                                openUrl(context, "https://github.com/Haif-07/Melody/issues")
                             },
                         )
                     }
@@ -229,6 +232,13 @@ fun AboutAppScreen(onBack: () -> Unit, backdrop: LayerBackdrop) {
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.padding(horizontal = horizontalPadding)) {
                     AboutSection(title = "致谢", backdrop = auroraBackdrop) {
+                        ArrowPreference(
+                            title = "Megurine · misaka10902",
+                            summary = "本项目的 fork 来源，感谢原作者及贡献者",
+                            onClick = {
+                                openUrl(context, "https://github.com/misaka10902/Megurine")
+                            },
+                        )
                         ArrowPreference(
                             title = "MusicFree",
                             summary = "音源服务提供",
@@ -282,15 +292,8 @@ fun AboutAppScreen(onBack: () -> Unit, backdrop: LayerBackdrop) {
                         .padding(top = 28.dp, bottom = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_hyperify_mark),
-                        contentDescription = null,
-                        modifier = Modifier.width(200.dp),
-                        colorFilter = ColorFilter.tint(scheme.onBackground),
-                    )
-                    Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "本应用是 Hyperify Project 的一部分",
+                        text = "Melody 基于 Megurine 独立维护\n感谢上游作者与开源社区",
                         modifier = Modifier.fillMaxWidth(),
                         color = scheme.onBackgroundVariant,
                         style = MiuixTheme.textStyles.subtitle,

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Hyper音乐"
+rootProject.name = "Melody"
 include(":app")
 include(":hidden-api")

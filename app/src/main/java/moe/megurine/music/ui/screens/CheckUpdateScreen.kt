@@ -175,7 +175,7 @@ fun CheckUpdateScreen(
             val uri = UpdateChecker.download(
                 context,
                 info.downloadUrl,
-                info.apkName.ifBlank { "Megurine-update.apk" },
+                info.apkName.ifBlank { "Melody-update.apk" },
             ) { progress = it }
             downloading = false
             if (uri == null) {
@@ -308,7 +308,7 @@ fun CheckUpdateScreen(
                         )
                         Spacer(Modifier.width(9.dp))
                         Text(
-                            text = "Megurine",
+                            text = "Melody",
                             fontSize = 36.sp,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onBackground,
@@ -503,7 +503,7 @@ private fun UpdateCard(info: UpdateInfo) {
                     }
                     Spacer(Modifier.height(20.dp))
                     Text(
-                        text = "Megurine ${info.version}",
+                        text = "Melody ${info.version}",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = cardText,

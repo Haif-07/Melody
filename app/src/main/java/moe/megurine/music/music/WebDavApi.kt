@@ -23,20 +23,23 @@ import org.xmlpull.v1.XmlPullParserFactory
 
 object WebDavApi {
     const val SOURCE = "webdav"
+    // Keep the existing remote folder so current libraries and backups remain accessible.
     private const val FOLDER = "Megurine"
-    private const val BACKUP_PREFIX = "Megurine-backup"
+    private const val BACKUP_PREFIX = "Melody-backup"
+    private const val LEGACY_BACKUP_PREFIX = "Megurine-backup"
     private const val LEGACY_BACKUP_FILE = "Megurine-backup.json"
     private const val CACHE_DIR = "webdav_offline"
 
     data class CloudBackup(
         val name: String,
     ) {
-        val isLegacy: Boolean get() = !name.startsWith("Megurine-backup-")
+        val isLegacy: Boolean
+            get() = !name.startsWith("$BACKUP_PREFIX-") && !name.startsWith("$LEGACY_BACKUP_PREFIX-")
 
         val timeLabel: String
             get() {
                 if (isLegacy) return "旧版备份"
-                val raw = name.removePrefix("Megurine-backup-").substringBeforeLast('.')
+                val raw = name.substringAfter("-backup-").substringBeforeLast('.')
                 return runCatching {
                     val parsed = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).parse(raw)
                     parsed?.let { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(it) }
@@ -316,10 +319,11 @@ object WebDavApi {
                 .map { relativePath(it.href).substringAfterLast('/') }
                 .filter { name ->
                     name.endsWith(".json", ignoreCase = true) &&
-                        (name.startsWith("$BACKUP_PREFIX-") || name == LEGACY_BACKUP_FILE)
+                        (name.startsWith("$BACKUP_PREFIX-") ||
+                            name.startsWith("$LEGACY_BACKUP_PREFIX-") || name == LEGACY_BACKUP_FILE)
                 }
                 .distinct()
-                .sortedDescending()
+                .sortedByDescending { it.substringAfter("-backup-", "") }
                 .map { CloudBackup(it) }
                 .toList()
         }

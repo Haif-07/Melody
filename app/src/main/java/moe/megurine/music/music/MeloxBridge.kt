@@ -60,7 +60,7 @@ object MeloxBridge {
             coverBytes = null,
             coverMime = "image/jpeg",
         )
-        val tmp = File(file.parentFile, "${file.name}.megurine-tag.tmp")
+        val tmp = File(file.parentFile, "${file.name}.melody-tag.tmp")
         val done = runCatching {
             buildTaggedAudio(file, tmp, format, meta) && tmp.renameTo(file)
         }.getOrElse { false }

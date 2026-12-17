@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object BackupStore {
+    // Keep the existing format identifier so old backups remain compatible.
     private const val KIND = "hypermusic-backup"
     private const val VERSION = 1
 
@@ -72,7 +73,7 @@ object BackupStore {
 
     suspend fun exportToDownloads(context: Context): String? = withContext(Dispatchers.IO) {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val fileName = "Megurine-$stamp.json"
+        val fileName = "Melody-$stamp.json"
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)

@@ -378,7 +378,7 @@ private fun OobeWelcomeScreen(
             }
             Box(Modifier.weight(40f).fillMaxWidth()) {
                 Text(
-                    text = "Megurine",
+                    text = "Melody",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 20.dp)

@@ -57,8 +57,8 @@ private data class AppVersion(
 
 object UpdateChecker {
     private const val RELEASES_API =
-        "https://api.github.com/repos/misaka10902/Megurine/releases?per_page=10"
-    private const val USER_AGENT = "Megurine-Android"
+        "https://api.github.com/repos/Haif-07/Melody/releases?per_page=10"
+    private const val USER_AGENT = "Melody-Android"
     private const val DOWNLOAD_MIRROR = "https://v4.gh-proxy.com/"
     private const val PREFS_NAME = "music_prefs"
     private const val KEY_INCLUDE_PRERELEASE = "update_include_prerelease"
