@@ -1,0 +1,408 @@
+package moe.melody.music.music
+
+import android.util.AtomicFile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import moe.melody.music.MelodyApp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class MusicFreePlugin(
+    val id: String,
+    val name: String,
+    val version: String,
+    val author: String,
+    val srcUrl: String,
+    val code: String,
+    val enabled: Boolean,
+    val addedAt: Long,
+    val updatedAt: Long,
+    val searchTypes: List<String> = emptyList(),
+
+    val order: Int = 0,
+
+    val customName: String = "",
+    val lastTest: SourceTestResult? = null,
+) {
+    val displayName: String get() = customName.ifBlank { name }
+}
+
+object MusicFreePluginStore {
+    private const val DIR = "mf_plugins"
+    private const val INDEX = "index.json"
+
+    const val DEFAULT_CUSTOM_NAME = "自定义音源"
+    private val SAFE_PLUGIN_ID = Regex("[A-Za-z0-9_-]+")
+
+    private val _plugins = MutableStateFlow<List<MusicFreePlugin>>(emptyList())
+    val plugins: StateFlow<List<MusicFreePlugin>> = _plugins
+
+    private var loaded = false
+
+    private val dir: File
+        get() = File(MelodyApp.instance.filesDir, DIR).apply { if (!exists()) mkdirs() }
+
+    private val indexFile: File get() = File(dir, INDEX)
+
+    fun load() {
+        if (loaded) return
+        loaded = true
+        val index = runCatching {
+            AtomicFile(indexFile).openRead().bufferedReader().use { JSONObject(it.readText()) }
+        }.getOrNull() ?: run {
+            _plugins.value = emptyList()
+            return
+        }
+        val list = ArrayList<MusicFreePlugin>()
+        val arr = index.optJSONArray("plugins") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").ifBlank { continue }
+            val file = File(dir, "$id.js")
+            if (!file.isFile) continue
+            val code = runCatching { file.readText() }.getOrNull() ?: continue
+            list += MusicFreePlugin(
+                id = id,
+                name = o.optString("name").ifBlank { id },
+                version = o.optString("version").ifBlank { "0.0.0" },
+                author = o.optString("author"),
+                srcUrl = o.optString("srcUrl"),
+                code = code,
+                enabled = o.optBoolean("enabled", true),
+                addedAt = o.optLong("addedAt", 0L),
+                updatedAt = o.optLong("updatedAt", 0L),
+                searchTypes = o.optJSONArray("searchTypes")?.let { types ->
+                    (0 until types.length()).mapNotNull { types.optString(it).ifBlank { null } }
+                }.orEmpty(),
+
+                order = if (o.has("order")) o.optInt("order") else i,
+                customName = o.optString("customName"),
+                lastTest = SourceTestResult.fromJson(o.optJSONObject("lastTest")),
+            )
+        }
+        _plugins.value = list
+    }
+
+    fun enabledPlugins(): List<MusicFreePlugin> {
+        load()
+        return _plugins.value.filter { it.enabled }.sortedBy { it.order }
+    }
+
+    fun reorder(from: Int, to: Int) {
+        load()
+        val ordered = _plugins.value.sortedBy { it.order }
+        if (from !in ordered.indices || to !in ordered.indices || from == to) return
+        val mutable = ordered.toMutableList()
+        mutable.add(to, mutable.removeAt(from))
+        val reassigned = mutable.mapIndexed { index, plugin -> plugin.copy(order = index) }
+        if (!persist(null, null, reassigned)) return
+        _plugins.value = reassigned
+    }
+
+    fun pluginById(id: String): MusicFreePlugin? {
+        load()
+        return _plugins.value.firstOrNull { it.id == id }
+    }
+
+    fun reload() {
+        loaded = false
+        load()
+    }
+
+    fun exportJson(): JSONArray {
+        load()
+        val arr = JSONArray()
+        _plugins.value.sortedBy { it.order }.forEach { plugin ->
+            arr.put(pluginJson(plugin).put("code", plugin.code))
+        }
+        return arr
+    }
+
+    fun importJson(arr: JSONArray?) {
+        if (arr == null) return
+        load()
+        val restored = ArrayList<MusicFreePlugin>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            if (!SAFE_PLUGIN_ID.matches(id)) continue
+            val code = o.optString("code")
+            if (code.isBlank()) continue
+            restored += MusicFreePlugin(
+                id = id,
+                name = o.optString("name").ifBlank { id },
+                version = o.optString("version").ifBlank { "0.0.0" },
+                author = o.optString("author"),
+                srcUrl = o.optString("srcUrl"),
+                code = code,
+                enabled = o.optBoolean("enabled", true),
+                addedAt = o.optLong("addedAt", 0L),
+                updatedAt = o.optLong("updatedAt", 0L),
+                searchTypes = o.optJSONArray("searchTypes")?.let { types ->
+                    (0 until types.length()).mapNotNull { types.optString(it).ifBlank { null } }
+                }.orEmpty(),
+                order = if (o.has("order")) o.optInt("order") else i,
+                customName = o.optString("customName"),
+                lastTest = SourceTestResult.fromJson(o.optJSONObject("lastTest")),
+            )
+        }
+        val codeFiles = restored.map { "${it.id}.js" }.toSet()
+        val written = restored.all { plugin ->
+            runCatching { File(dir, "${plugin.id}.js").writeText(plugin.code) }.isSuccess
+        }
+        if (!written) return
+        val _ = runCatching {
+            dir.listFiles()?.forEach { file ->
+                if (file.name.endsWith(".js") && file.name !in codeFiles) file.delete()
+            }
+        }
+        if (!persist(null, null, restored)) return
+        reload()
+    }
+
+    fun install(
+        id: String,
+        code: String,
+        srcUrl: String = "",
+        displayName: String = "",
+        meta: MusicFreePluginStore.Meta? = null,
+    ): MusicFreePlugin? {
+        load()
+        if (code.isBlank()) return null
+        val head = code.trimStart().removePrefix("\uFEFF").trimStart()
+        if (head.isEmpty() || head.startsWith("<")) return null
+        val parsed = meta ?: MusicFreeRuntime.parseMeta(code)
+
+        val stableSeed = srcUrl.ifBlank { id }
+        val pluginId = "mf_" + Integer.toHexString(stableSeed.hashCode())
+        val now = System.currentTimeMillis()
+        val old = _plugins.value.firstOrNull { it.id == pluginId }
+        val plugin = MusicFreePlugin(
+            id = pluginId,
+            name = displayName.ifBlank { parsed.name }.ifBlank { id }.ifBlank { pluginId },
+            version = parsed.version.ifBlank { "0.0.0" },
+            author = parsed.author,
+            srcUrl = parsed.srcUrl.ifBlank { srcUrl },
+            code = code,
+            enabled = old?.enabled ?: true,
+            addedAt = old?.addedAt ?: now,
+            updatedAt = now,
+            searchTypes = parsed.searchTypes,
+            order = old?.order ?: (_plugins.value.maxOfOrNull { it.order } ?: -1) + 1,
+
+            customName = old?.customName.orEmpty(),
+            lastTest = old?.lastTest.takeIf { old?.code == code },
+        )
+        if (!persist(pluginId, code, _plugins.value.filter { it.id != pluginId } + plugin)) return null
+        _plugins.value = _plugins.value.filter { it.id != pluginId } + plugin
+        StreamApi.invalidateBoards()
+        return plugin
+    }
+
+    fun remove(id: String) {
+        removeAll(setOf(id))
+    }
+
+    /** Write the index once so a batch cannot leave a partly updated list. */
+    fun removeAll(ids: Set<String>): List<MusicFreePlugin>? {
+        load()
+        val removed = _plugins.value.filter { it.id in ids }
+        if (removed.isEmpty()) return emptyList()
+        val remaining = _plugins.value.filter { it.id !in ids }
+        if (!persist(null, null, remaining)) return null
+        removed.forEach { plugin ->
+            val _ = runCatching { File(dir, "${plugin.id}.js").delete() }
+        }
+        _plugins.value = remaining
+        return removed
+    }
+
+    fun restoreRemoved(removed: List<MusicFreePlugin>): Boolean {
+        load()
+        val existingIds = _plugins.value.map { it.id }.toSet()
+        val restored = removed.distinctBy { it.id }.filter { it.id !in existingIds }
+        if (restored.isEmpty()) return true
+        if (!restored.all { plugin ->
+                SAFE_PLUGIN_ID.matches(plugin.id) && runCatching {
+                    File(dir, "${plugin.id}.js").writeText(plugin.code)
+                }.isSuccess
+            }) return false
+        val next = (_plugins.value + restored).sortedBy { it.order }
+        if (!persist(null, null, next)) return false
+        _plugins.value = next
+        return true
+    }
+
+    fun setEnabled(ids: Set<String>, enabled: Boolean): Boolean {
+        load()
+        val now = System.currentTimeMillis()
+        val next = _plugins.value.map {
+            if (it.id in ids && it.enabled != enabled) it.copy(enabled = enabled, updatedAt = now) else it
+        }
+        if (next == _plugins.value) return true
+        if (!persist(null, null, next)) return false
+        _plugins.value = next
+        return true
+    }
+
+    internal fun recordTest(plugin: MusicFreePlugin, result: SourceTestResult): Boolean {
+        load()
+        val current = _plugins.value.firstOrNull { it.id == plugin.id } ?: return false
+        if (current.code != plugin.code) return false
+        val next = _plugins.value.map { if (it.id == plugin.id) it.copy(lastTest = result) else it }
+        if (!persist(null, null, next)) return false
+        _plugins.value = next
+        return true
+    }
+
+    fun setEnabled(id: String, enabled: Boolean) {
+        load()
+        val target = _plugins.value.firstOrNull { it.id == id } ?: return
+        val updated = target.copy(enabled = enabled, updatedAt = System.currentTimeMillis())
+        if (!persist(null, null, _plugins.value.map { if (it.id == id) updated else it })) return
+        _plugins.value = _plugins.value.map { if (it.id == id) updated else it }
+    }
+
+    fun rename(id: String, name: String) {
+        load()
+        val target = _plugins.value.firstOrNull { it.id == id } ?: return
+        val trimmed = name.trim()
+        val effective = trimmed.ifBlank { DEFAULT_CUSTOM_NAME }
+        if (target.displayName == effective) return
+        val updated = target.copy(customName = effective, updatedAt = System.currentTimeMillis())
+        if (!persist(null, null, _plugins.value.map { if (it.id == id) updated else it })) return
+        _plugins.value = _plugins.value.map { if (it.id == id) updated else it }
+    }
+
+    fun refreshMeta(id: String, meta: MusicFreePluginStore.Meta) {
+        load()
+        val target = _plugins.value.firstOrNull { it.id == id } ?: return
+        if (meta.author.isBlank() && meta.version.isBlank()) return
+        if (target.author == meta.author && target.version == meta.version) return
+        val updated = target.copy(
+            version = meta.version.ifBlank { target.version },
+            author = meta.author.ifBlank { target.author },
+            searchTypes = if (meta.searchTypes.isEmpty()) target.searchTypes else meta.searchTypes,
+        )
+        if (!persist(null, null, _plugins.value.map { if (it.id == id) updated else it })) return
+        _plugins.value = _plugins.value.map { if (it.id == id) updated else it }
+    }
+
+    fun clear() {
+        val _ = runCatching {
+            dir.listFiles()?.forEach { file ->
+                if (file.name.endsWith(".js") || file.name == INDEX) file.delete()
+            }
+        }
+        loaded = false
+        load()
+    }
+
+    private fun persist(codeId: String?, code: String?, plugins: List<MusicFreePlugin>): Boolean {
+        return runCatching {
+            if (codeId != null && code != null) {
+                File(dir, "$codeId.js").writeText(code)
+            }
+            val root = JSONObject()
+            val arr = JSONArray()
+            for (p in plugins) arr.put(pluginJson(p))
+            root.put("plugins", arr)
+            val index = AtomicFile(indexFile)
+            val output = index.startWrite()
+            try {
+                output.write(root.toString().toByteArray(Charsets.UTF_8))
+                index.finishWrite(output)
+            } catch (error: Throwable) {
+                index.failWrite(output)
+                throw error
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun pluginJson(p: MusicFreePlugin): JSONObject = JSONObject()
+        .put("id", p.id)
+        .put("name", p.name)
+        .put("version", p.version)
+        .put("author", p.author)
+        .put("srcUrl", p.srcUrl)
+        .put("enabled", p.enabled)
+        .put("addedAt", p.addedAt)
+        .put("updatedAt", p.updatedAt)
+        .put("searchTypes", JSONArray(p.searchTypes))
+        .put("order", p.order)
+        .put("customName", p.customName)
+        .put("lastTest", p.lastTest?.toJson())
+
+    data class Meta(
+        val name: String = "",
+        val version: String = "",
+        val author: String = "",
+        val srcUrl: String = "",
+        val searchTypes: List<String> = emptyList(),
+    )
+}
+
+object MusicFreePlatforms {
+    const val NETEASE = "netease"
+    const val QQ = "qq"
+    const val KUGOU = "kugou"
+    const val KUWO = "kuwo"
+    const val MIGU = "migu"
+    const val QISHUI = "qishui"
+    const val OTHER = "other"
+
+    private val ALIASES = mapOf(
+        "netease" to NETEASE, "wy" to NETEASE, "网易云音乐" to NETEASE, "网易云" to NETEASE,
+        "网易" to NETEASE, "qq" to QQ, "tx" to QQ, "腾讯" to QQ, "qq音乐" to QQ, "q音" to QQ,
+        "kugou" to KUGOU, "kg" to KUGOU, "酷狗" to KUGOU, "酷狗音乐" to KUGOU,
+        "kuwo" to KUWO, "kw" to KUWO, "酷我" to KUWO, "酷我音乐" to KUWO,
+        "migu" to MIGU, "mg" to MIGU, "咪咕" to MIGU, "咪咕音乐" to MIGU,
+        "qishui" to QISHUI, "soda" to QISHUI, "汽水" to QISHUI, "汽水音乐" to QISHUI,
+    )
+
+    private val LABELS = mapOf(
+        NETEASE to "网易",
+        QQ to "QQ",
+        KUGOU to "酷狗",
+        KUWO to "酷我",
+        MIGU to "咪咕",
+        QISHUI to "汽水",
+        OTHER to "在线",
+    )
+
+    private val BRAND_COLORS = mapOf(
+        NETEASE to 0xFFE53935L,
+        QQ to 0xFF31C27CL,
+        KUGOU to 0xFF2CA7F8L,
+        KUWO to 0xFFFFD400L,
+        MIGU to 0xFFFF3B6BL,
+        QISHUI to 0xFF2EFD41L,
+        OTHER to 0xFFED722EL,
+    )
+
+    fun normalize(raw: String?): String {
+        if (raw.isNullOrBlank()) return OTHER
+        val lower = raw.trim().lowercase()
+        ALIASES[lower]?.let { return it }
+        for ((alias, key) in ALIASES) {
+            if (lower.contains(alias)) return key
+        }
+        return OTHER
+    }
+
+    fun label(raw: String?, fallback: String = ""): String {
+        val key = normalize(raw)
+        if (key != OTHER) return LABELS[key] ?: key
+        val text = raw?.trim().orEmpty()
+        if (text.isNotEmpty() && text.length <= 12) return text
+        return fallback
+    }
+
+    private val PRIMARY_BRANDS = setOf(NETEASE, QQ, KUGOU, KUWO, MIGU, QISHUI)
+
+    fun isPrimary(raw: String?): Boolean = normalize(raw) in PRIMARY_BRANDS
+
+    fun brandColorArgb(raw: String?): Long = BRAND_COLORS[normalize(raw)] ?: 0xFF9E9E9EL
+}

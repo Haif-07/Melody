@@ -30,7 +30,7 @@
     </queries>
 
     <application
-        android:name=".HyperApp"
+        android:name=".MelodyApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -97,13 +97,13 @@
 
         <provider
             android:name=".music.ArtworkProvider"
-            android:authorities="moe.megurine.music.artwork"
+            android:authorities="${applicationId}.artwork"
             android:exported="true"
             android:grantUriPermissions="true" />
 
         <provider
             android:name=".music.LocalAudioProvider"
-            android:authorities="moe.megurine.music.localaudio"
+            android:authorities="${applicationId}.localaudio"
             android:exported="false"
             android:grantUriPermissions="true" />
 

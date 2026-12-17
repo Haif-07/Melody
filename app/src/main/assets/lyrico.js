@@ -251,7 +251,7 @@
   window.__lyricoPlatform = function (pluginId, config) {
     var appInfo = {
       name: "Melody",
-      packageName: "moe.megurine.music",
+      packageName: String(HOST.appPackageName() || ""),
       versionName: String(HOST.appVersion() || ""),
       versionCode: 0,
       buildType: "android",

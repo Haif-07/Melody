@@ -85,11 +85,11 @@ app/build/outputs/apk/release/app-release.apk
 
 Release 签名配置见 `app/build.gradle.kts`。签名文件仅保存在本地，不应提交到仓库。
 
-### 改名与数据兼容
+### 应用标识与数据目录
 
-应用显示名称和 Gradle 项目名称均为 Melody。为兼容已有安装与数据，本次改名保留 Android 应用 ID `moe.megurine.music`、代码命名空间和原有签名身份。
+应用显示名称和 Gradle 项目名称均为 Melody，正式版应用 ID 和代码命名空间为 `moe.melody.music`，测试版应用 ID 为 `moe.melody.music.debug`，显示名称为“Melody（测试）”。
 
-新导出的备份、更新文件及封面保存目录使用 Melody 名称，原有备份仍可读取。WebDAV 曲库和备份目录继续沿用服务器根目录下的 `Megurine` 文件夹，以保留对现有云端数据的访问；备份格式标识也保持兼容。
+备份、更新文件及封面保存目录均使用 Melody 名称，备份格式标识为 `melody-backup`。WebDAV 曲库和备份使用服务器根目录下的 `Melody` 文件夹。本项目使用独立的应用身份，不迁移旧版应用的数据。
 
 ## 后续完善方向
 

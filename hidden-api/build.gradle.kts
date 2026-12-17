@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "moe.megurine.music.hiddenapi"
+    namespace = "moe.melody.music.hiddenapi"
     compileSdk = 37
 
     defaultConfig {

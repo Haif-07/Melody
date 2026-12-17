@@ -4,12 +4,12 @@ plugins {
 }
 
 android {
-    namespace = "moe.megurine.music"
+    namespace = "moe.melody.music"
     compileSdk = 37
     compileSdkMinor = 2
 
     defaultConfig {
-        applicationId = "moe.megurine.music"
+        applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
         versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 70
@@ -25,7 +25,7 @@ android {
 
     signingConfigs {
         create("release") {
-            val keyFile = rootProject.file("signing/megurine-release.jks")
+            val keyFile = rootProject.file("signing/melody-release.jks")
             storeFile = keyFile
             storePassword = "hyper123"
             keyAlias = "hyper"
@@ -38,6 +38,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
@@ -149,4 +152,6 @@ dependencies {
     compileOnly(project(":hidden-api"))
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
