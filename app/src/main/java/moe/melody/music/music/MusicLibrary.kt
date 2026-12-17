@@ -4,11 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import moe.melody.music.ui.utils.LibrarySortKey
@@ -175,7 +178,10 @@ object MusicLibrary {
     val librarySort: StateFlow<LibrarySortState> = _librarySort
 
     private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val libraryReady = CompletableDeferred<Unit>()
     @Volatile private var dataGeneration = 0
+
+    suspend fun awaitReady() = libraryReady.await()
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -187,19 +193,29 @@ object MusicLibrary {
         _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 2)
         _librarySort.value = loadLibrarySort()
 
-        val generation = ++dataGeneration
+        dataGeneration++
         initScope.launch {
-            val history = decodeSongs(prefs.getString(KEY_HISTORY, null))
-            val playlists = decodePlaylists(prefs.getString(KEY_PLAYLISTS, null))
-            val favorites = decodeSongs(prefs.getString(KEY_FAVORITES, null))
-            val followedArtists = decodeFollowedArtists(prefs.getString(KEY_FOLLOWED_ARTISTS, null))
-            val savedAlbums = decodeSavedAlbums(prefs.getString(KEY_SAVED_ALBUMS, null))
-            if (generation != dataGeneration) return@launch
-            _history.value = history
-            _playlists.value = playlists
-            _favorites.value = favorites
-            _followedArtists.value = followedArtists
-            _savedAlbums.value = savedAlbums
+            while (isActive) {
+                val generation = dataGeneration
+                val history = decodeSongs(prefs.getString(KEY_HISTORY, null))
+                val playlists = decodePlaylists(prefs.getString(KEY_PLAYLISTS, null))
+                val favorites = decodeSongs(prefs.getString(KEY_FAVORITES, null))
+                val followedArtists = decodeFollowedArtists(prefs.getString(KEY_FOLLOWED_ARTISTS, null))
+                val savedAlbums = decodeSavedAlbums(prefs.getString(KEY_SAVED_ALBUMS, null))
+                val published = withContext(Dispatchers.Main) {
+                    if (generation != dataGeneration) false
+                    else {
+                        _history.value = history
+                        _playlists.value = playlists
+                        _favorites.value = favorites
+                        _followedArtists.value = followedArtists
+                        _savedAlbums.value = savedAlbums
+                        libraryReady.complete(Unit)
+                        true
+                    }
+                }
+                if (published) break
+            }
         }
     }
 
@@ -901,8 +917,7 @@ object MusicLibrary {
 
     fun addHistory(song: Song) {
         val current = _history.value
-        if (current.any { it.id == song.id }) return
-        val list = current.toMutableList()
+        val list = current.filterNot { it.id == song.id }.toMutableList()
         list.add(song)
         while (list.size > MAX_HISTORY) list.removeAt(0)
         setHistory(list)
@@ -968,7 +983,7 @@ object MusicLibrary {
         favorites: List<Song>,
         history: List<Song>,
     ) {
-        val trimmed = history.take(MAX_HISTORY)
+        val trimmed = history.takeLast(MAX_HISTORY)
         setPlaylists(playlists)
         setFavorites(favorites)
         setHistory(trimmed)

@@ -21,8 +21,8 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 70
-        versionName = (findProperty("appVersionName") as String?) ?: "2.5.0"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 71
+        versionName = (findProperty("appVersionName") as String?) ?: "2.6.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -91,7 +91,6 @@ android {
             excludes += "META-INF/services/d8"
             excludes += "META-INF/services/t80"
 
-            excludes += "okhttp3/internal/publicsuffix/**"
         }
     }
     compileOptions {

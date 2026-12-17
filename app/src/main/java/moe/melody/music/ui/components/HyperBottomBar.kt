@@ -39,7 +39,7 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.MultiSplitScreen
 import top.yukonga.miuix.kmp.icon.symbol.Recording
 import top.yukonga.miuix.kmp.icon.symbol.InsuranceFinance
@@ -214,7 +214,7 @@ internal fun HyperBottomBar(
             MiuixIcons.Symbol.Recording.toImageVector().scaledBottomBarIcon(),
             MiuixIcons.Symbol.InsuranceFinance.toImageVector().scaledBottomBarIcon(),
             MiuixIcons.Symbol.MultiSplitScreen.toImageVector().scaledBottomBarIcon(),
-            MiuixIcons.Symbol.Settings.toImageVector().scaledBottomBarIcon(),
+            MiuixIcons.Symbol.ContactsCircle.toImageVector().scaledBottomBarIcon(),
         )
     }
     val allItems = remember(tabIcons) {
@@ -222,7 +222,7 @@ internal fun HyperBottomBar(
             GlassNavigationItem(icon = tabIcons[0], label = "首页".unbreakableLabel(), contentDescription = "首页"),
             GlassNavigationItem(icon = tabIcons[1], label = "榜单".unbreakableLabel(), contentDescription = "榜单"),
             GlassNavigationItem(icon = tabIcons[2], label = "曲库".unbreakableLabel(), contentDescription = "曲库"),
-            GlassNavigationItem(icon = tabIcons[3], label = "设置".unbreakableLabel(), contentDescription = "设置"),
+            GlassNavigationItem(icon = tabIcons[3], label = "个人".unbreakableLabel(), contentDescription = "个人"),
         )
     }
     val currentIndex = selectedTab.coerceIn(allItems.indices)

@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import moe.melody.music.MelodyApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,8 +61,39 @@ object PlaybackController {
     private var player: Player? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var ticker: Job? = null
+    private var recoveryJob: Job? = null
+    private val failedPluginIds = mutableSetOf<String>()
+    private val failedQueueTracks = mutableSetOf<String>()
+
+    private fun launchPlayback(stopOnFailure: Boolean = false, block: suspend CoroutineScope.() -> Unit): Job = scope.launch {
+        try { block() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            android.util.Log.e("PlaybackController", "Playback operation failed", failure)
+            if (stopOnFailure) failPlayback("播放失败，请重试或更换音源")
+        }
+    }
+
+    private fun failPlayback(message: String) {
+        fadeJob?.cancel()
+        val _ = runCatching { player?.pause() }
+        _state.update { it.copy(error = message, isLoading = false, isPlaying = false) }
+        Toast.makeText(MelodyApp.instance, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun samePlayback(p: Player, song: Song): Boolean = player === p && !radioActive &&
+        _state.value.song?.let { it.id == song.id && it.source == song.source } == true
+
+    private fun resetRecovery() {
+        recoveryJob?.cancel()
+        recoveryJob = null
+        failedPluginIds.clear()
+        errorRetryCount = 0
+    }
 
     private var queue: List<Song> = emptyList()
+    private data class PendingPlay(val songs: List<Song>, val index: Int, val positionMs: Long)
+    private var pendingPlay: PendingPlay? = null
     private var queuePreferredPlugin = ""
     private var previewSongId = ""
     private var previewAttempts = 0
@@ -102,6 +134,15 @@ object PlaybackController {
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             sync()
+            val song = _state.value.song
+            ListeningStatsStore.updatePlayback(song, isPlaying)
+            if (isPlaying && song != null && !radioActive) {
+                failedQueueTracks.clear()
+                launchPlayback {
+                    MusicLibrary.awaitReady()
+                    MusicLibrary.addHistory(song)
+                }
+            }
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             AudioFocusMonitor.onPlaybackIntentChanged(playWhenReady)
@@ -123,54 +164,51 @@ object PlaybackController {
             sync()
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val previous = _state.value.song
             resetBufferWatch()
             watchPosMs = -1L
             watchAtMs = 0L
-            errorRetryCount = 0
             sync()
-            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && !radioActive) {
-                _state.value.song?.let { MusicLibrary.addHistory(it) }
-            }
+            val current = _state.value.song
+            if (previous?.id != current?.id ||
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) resetRecovery()
+            ListeningStatsStore.updatePlayback(_state.value.song, player?.isPlaying == true,
+                newSession = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
             _state.value.song?.let { warmShare(it) }
             _state.value.song?.takeIf { it.isCloud }?.let { song ->
-                scope.launch { WebDavApi.ensureOffline(MelodyApp.instance, song) }
+                launchPlayback { WebDavApi.ensureOffline(MelodyApp.instance, song) }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.update { it.copy(error = error.message ?: "播放失败", isLoading = false) }
-            if (radioActive) {
-                scope.launch {
-                    delay(2500)
-                    if (radioActive) player?.let { p ->
-                        p.prepare()
-                        p.play()
-                    }
-                }
-                return
-            }
+            android.util.Log.e("PlaybackController", "Player failed (${error.errorCode})", error)
+            _state.update { it.copy(error = "播放失败，正在检查音源", isLoading = false) }
+            recoveryJob?.cancel()
+            val failedPlayer = player ?: return
             val song = _state.value.song ?: return
-            if (!song.isOnline) {
-                scope.launch {
-                    delay(1_000)
-                    val p = player ?: return@launch
-                    if (radioActive || !p.playWhenReady) return@launch
-                    if (errorRetryCount >= ERROR_RETRY_LIMIT) return@launch
-                    errorRetryCount++
-                    val resumeAt = p.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs
-                    invalidateCurrentCache(p)
-                    markExternalSeek(resumeAt)
-                    p.seekTo(resumeAt.coerceAtLeast(0L))
-                    p.prepare()
-                    p.play()
+            recoveryJob = launchPlayback(stopOnFailure = true) {
+                delay(if (radioActive) 2_500L else 600L)
+                if (player !== failedPlayer || !failedPlayer.playWhenReady) return@launchPlayback
+                if (radioActive) {
+                    if (_state.value.song?.id != song.id) return@launchPlayback
+                    if (++errorRetryCount > ERROR_RETRY_LIMIT) { failPlayback("电台连接失败，请稍后重试"); return@launchPlayback }
+                    failedPlayer.prepare()
+                    failedPlayer.play()
+                    return@launchPlayback
                 }
-                return
-            }
-            scope.launch {
-                delay(600)
-                val p = player ?: return@launch
-                if (radioActive || !p.playWhenReady) return@launch
-                recoverPlaybackFailure(p, song)
+                if (!samePlayback(failedPlayer, song)) return@launchPlayback
+                if (++errorRetryCount > ERROR_RETRY_LIMIT) { skipAfterBufferTimeout(); return@launchPlayback }
+                if (song.isOnline) {
+                    StreamApi.streamPluginId(song)?.let { failedPluginIds += it }
+                    recoverPlaybackFailure(failedPlayer, song)
+                } else {
+                    val resumeAt = failedPlayer.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs
+                    invalidateCurrentCache(failedPlayer)
+                    markExternalSeek(resumeAt)
+                    failedPlayer.seekTo(resumeAt.coerceAtLeast(0L))
+                    failedPlayer.prepare()
+                    failedPlayer.play()
+                }
             }
         }
         override fun onPositionDiscontinuity(
@@ -205,7 +243,11 @@ object PlaybackController {
         errorRetryCount = 0
         watchPosMs = -1L
         watchAtMs = 0L
-        if (radioActive) {
+        val request = pendingPlay
+        if (request != null) {
+            pendingPlay = null
+            launchPlayback(stopOnFailure = true) { prepareAndPlay(request.songs, request.index, request.positionMs) }
+        } else if (radioActive) {
             startRadio(ListenMoeController.state.value.station)
         } else if (!ListenMoeController.restorePersistedSession()) {
             restoreSession(exo)
@@ -215,6 +257,8 @@ object PlaybackController {
     }
 
     fun detach(keepRadio: Boolean = false) {
+        ListeningStatsStore.updatePlayback(_state.value.song, false)
+        resetRecovery()
         saveSession()
         fadeJob?.cancel()
         uiPausePending = false
@@ -245,8 +289,10 @@ object PlaybackController {
     }
 
     private fun restoreSession(p: Player) {
-        if (queue.isNotEmpty() || radioActive) return
-        val saved = MusicLibrary.loadSession() ?: return
+        if (radioActive || p.mediaItemCount > 0) return
+        val shouldResume = queue.isNotEmpty() && _state.value.isPlaying
+        val saved = if (queue.isNotEmpty()) MusicLibrary.SavedSession(queue, _state.value.index,
+            _state.value.positionMs, _state.value.mode) else MusicLibrary.loadSession() ?: return
         if (saved.songs.isEmpty()) return
         val index = saved.index.coerceIn(0, saved.songs.lastIndex)
         queue = saved.songs
@@ -263,7 +309,7 @@ object PlaybackController {
         )
         applyMode(p, saved.mode)
         p.setMediaItems(saved.songs.map { it.toMediaItem(currentBr) }, index, saved.positionMs)
-        if (MusicLibrary.settings.value.autoResume) {
+        if (shouldResume || MusicLibrary.settings.value.autoResume) {
             p.prepare()
             p.play()
         }
@@ -271,9 +317,10 @@ object PlaybackController {
 
     private fun startTicker() {
         if (ticker?.isActive == true) return
-        ticker = scope.launch {
+        ticker = launchPlayback {
             while (isActive) {
                 val p = player
+                ListeningStatsStore.updatePlayback(_state.value.song, p?.isPlaying == true)
                 if (radioActive) {
                     val playing = p?.isPlaying == true
                     if (playing) {
@@ -354,7 +401,7 @@ object PlaybackController {
         p.seekTo(resumeAt.coerceAtLeast(0L))
         p.play()
         sync()
-        scope.launch {
+        launchPlayback {
             delay(1_500)
             jumpRecovering = false
         }
@@ -423,19 +470,21 @@ object PlaybackController {
         if (song.durationMs in 1L..60_000L) return
         if (previewAttempts >= MusicFreePluginStore.enabledPlugins().size) return
         previewAttempts++
-        scope.launch {
+        launchPlayback {
             val matched = StreamApi.fallbackPlaybackSource(song, currentBr)
-            if (matched != null) {
+            if (matched != null && samePlayback(p, song) && p.playWhenReady) {
                 applySourceSwitch(song.id, StreamApi.adoptSourceMetadata(song, matched))
             }
         }
     }
 
     private suspend fun recoverPlaybackFailure(p: Player, song: Song) {
+        if (!samePlayback(p, song)) return
         val resumeAt = p.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs
         if (MusicLibrary.settings.value.fallbackSourceOnFailure) {
             invalidateCurrentCache(p, dropCachedBytes = true)
-            val matched = StreamApi.fallbackPlaybackSource(song, currentBr)
+            val matched = StreamApi.fallbackPlaybackSource(song, currentBr, failedPluginIds.toSet())
+            if (!samePlayback(p, song) || !p.playWhenReady) return
             if (matched != null) {
                 applySourceSwitch(song.id, StreamApi.adoptSourceMetadata(song, matched))
                 bufferWatchSongId = song.id
@@ -455,13 +504,15 @@ object PlaybackController {
     private fun skipAfterBufferTimeout() {
         val p = player ?: return
         val index = p.currentMediaItemIndex.coerceAtLeast(0)
-        if (queue.size <= 1) {
-            Toast.makeText(MelodyApp.instance, "加载失败", Toast.LENGTH_SHORT).show()
-            p.pause()
+        queue.getOrNull(index)?.let { failedQueueTracks += "${it.source}\u0000${it.id}" }
+        val target = (1..queue.size).map { (index + it) % queue.size }.firstOrNull { next ->
+            queue.getOrNull(next)?.let { "${it.source}\u0000${it.id}" !in failedQueueTracks } == true
+        }
+        if (target == null) {
+            failPlayback("当前歌曲无法播放，请检查音源或文件后重试")
             return
         }
-        Toast.makeText(MelodyApp.instance, "加载失败，已切换到下一首", Toast.LENGTH_SHORT).show()
-        val target = (index + 1) % queue.size
+        Toast.makeText(MelodyApp.instance, "播放失败，已切换到下一首", Toast.LENGTH_SHORT).show()
         p.seekTo(target, 0L)
         p.prepare()
         p.play()
@@ -534,16 +585,16 @@ object PlaybackController {
         if (next !in queue.indices) return
         val song = queue[next]
         if (song.isLocal || song.isCloud) return
-        scope.launch {
+        launchPlayback {
             StreamApi.prefetch(song, currentBr)
         }
     }
 
     private fun warmShare(song: Song) {
         if (song.isLocal || song.isCloud || song.isRadio || song.id.isBlank()) return
-        scope.launch {
-            val link = StreamApi.warmShareUrl(song) ?: return@launch
-            if (link.isBlank()) return@launch
+        launchPlayback {
+            val link = StreamApi.warmShareUrl(song) ?: return@launchPlayback
+            if (link.isBlank()) return@launchPlayback
             if (_state.value.song?.id == song.id) PlaybackService.refreshNotification()
         }
     }
@@ -558,6 +609,7 @@ object PlaybackController {
             return
         }
         leaveRadio()
+        ListeningStatsStore.updatePlayback(requested, false, newSession = true)
         queuePreferredPlugin = ""
         val index = startIndex.coerceIn(0, songs.lastIndex)
         _state.update {
@@ -572,12 +624,14 @@ object PlaybackController {
                 isLoading = true,
             )
         }
-        MusicLibrary.addHistory(songs[index])
+        resetRecovery()
+        failedQueueTracks.clear()
         warmShare(songs[index])
 
         lastSyncedIndex = -1
         trackDirection = 1
-        scope.launch { prepareAndPlay(songs, index, startPositionMs) }
+        if (player == null) pendingPlay = PendingPlay(songs, index, startPositionMs)
+        else launchPlayback(stopOnFailure = true) { prepareAndPlay(songs, index, startPositionMs) }
     }
 
     fun isRadio(): Boolean = radioActive
@@ -586,6 +640,8 @@ object PlaybackController {
         if (radioActive) (ListenMoeController.positionMs() + radioOffsetMs).coerceAtLeast(0L) else 0L
 
     fun startRadio(station: ListenMoeStation, autoPlay: Boolean = true) {
+        pendingPlay = null
+        resetRecovery()
         radioActive = true
         radioOffsetMs = 0L
         radioWasPlaying = false
@@ -717,6 +773,10 @@ object PlaybackController {
 
     fun play() {
         val p = player ?: return
+        if (p.playerError != null) {
+            resetRecovery()
+            failedQueueTracks.clear()
+        }
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
         val target = MusicLibrary.settings.value.volume
         fadeJob?.cancel()
@@ -731,7 +791,7 @@ object PlaybackController {
         }
         p.volume = 0f
         p.play()
-        fadeJob = scope.launch {
+        fadeJob = launchPlayback {
             for (i in 1..fadeSteps) {
                 delay(fadeStepMs)
                 p.volume = target * i / fadeSteps
@@ -755,7 +815,7 @@ object PlaybackController {
             return
         }
         val start = p.volume
-        fadeJob = scope.launch {
+        fadeJob = launchPlayback {
             for (i in 1..fadeSteps) {
                 delay(fadeStepMs)
                 p.volume = start * (1f - i.toFloat() / fadeSteps)
@@ -775,7 +835,7 @@ object PlaybackController {
         duckJob?.cancel()
         val start = p.volume
         val end = MusicLibrary.settings.value.volume * DUCK_VOLUME_FACTOR
-        duckJob = scope.launch {
+        duckJob = launchPlayback {
             for (i in 1..fadeSteps) {
                 delay(fadeStepMs)
                 p.volume = start + (end - start) * i / fadeSteps
@@ -791,7 +851,7 @@ object PlaybackController {
         duckJob?.cancel()
         val start = p.volume
         val target = MusicLibrary.settings.value.volume
-        duckJob = scope.launch {
+        duckJob = launchPlayback {
             for (i in 1..fadeSteps) {
                 delay(fadeStepMs)
                 p.volume = start + (target - start) * i / fadeSteps
@@ -1015,6 +1075,10 @@ object PlaybackController {
     }
 
     fun clearQueue() {
+        pendingPlay = null
+        ListeningStatsStore.updatePlayback(null, false)
+        resetRecovery()
+        failedQueueTracks.clear()
         val p = player
         leaveRadio()
         queue = emptyList()
@@ -1055,7 +1119,7 @@ object PlaybackController {
                 return
             }
 
-            lyricLoadJob = scope.launch {
+            lyricLoadJob = launchPlayback {
                 val result = StreamApi.cachedLyric(song) ?: withContext(Dispatchers.IO) {
                     if (song.isLocal) {
                         LocalLyrics.read(MelodyApp.instance, song)
@@ -1080,7 +1144,7 @@ object PlaybackController {
             publishTitle(song.name)
             return
         }
-        lyricLoadJob = scope.launch {
+        lyricLoadJob = launchPlayback {
             val result = runCatching { StreamApi.fullLyric(song) }.getOrNull()
             liveLyricLines = result?.let {
                 buildLyrics(

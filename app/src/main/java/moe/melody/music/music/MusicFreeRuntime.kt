@@ -6,12 +6,19 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.RenderProcessGoneDetail
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -53,12 +60,14 @@ object MusicFreeRuntime {
     private var pageReady = CompletableDeferred<Unit>()
 
     private val httpScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val httpSlots = Semaphore(4)
 
     private val JS_BRIDGE = "MusicFreeHost"
 
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun ensureWebView(): WebView? = withContext(Dispatchers.Main) {
         webView ?: runCatching {
+            val ready = pageReady
             val context = MelodyApp.instance.applicationContext
             val shim = runCatching {
                 context.assets.open(SHIM_ASSET).bufferedReader().use { it.readText() }
@@ -74,7 +83,7 @@ object MusicFreeRuntime {
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(target: WebView?, loadedUrl: String?) {
                         val finish = {
-                            val _ = runCatching { if (pageReady.isActive) pageReady.complete(Unit) }
+                            val _ = runCatching { if (ready.isActive) ready.complete(Unit) }
                         }
                         if (shim.isNotBlank()) {
                             evaluateJavascript(shim, { finish() })
@@ -82,8 +91,12 @@ object MusicFreeRuntime {
                             finish()
                         }
                     }
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        discardWebView(view)
+                        return true
+                    }
                 }
-                addJavascriptInterface(HostBridge(), JS_BRIDGE)
+                addJavascriptInterface(HostBridge(this), JS_BRIDGE)
                 loadDataWithBaseURL(
                     "https://musicfree.local/",
                     "<html><body></body></html>",
@@ -95,7 +108,19 @@ object MusicFreeRuntime {
         }.getOrNull().also { webView = it }
     }
 
-    class HostBridge {
+    private fun discardWebView(target: WebView) {
+        if (webView !== target) return
+        webView = null
+        if (pageReady.isActive) pageReady.complete(Unit)
+        pageReady = CompletableDeferred()
+        loadedIds.clear()
+        pending.values.forEach { it.complete(null) }
+        pending.clear()
+        target.removeJavascriptInterface(JS_BRIDGE)
+        target.destroy()
+    }
+
+    class HostBridge(private val target: WebView) {
         @JavascriptInterface
         fun resolve(callId: String, json: String?) {
             pending.remove(callId)?.let { deferred ->
@@ -120,17 +145,23 @@ object MusicFreeRuntime {
             binary: Boolean,
         ) {
             val _ = httpScope.launch {
-                val result = doHttp(url, method, headersJson, body, binary)
-                val js = buildString {
-                    append("window.__mfHttpResolve(")
-                    append(jsString(callId)).append(',')
-                    append(result.status).append(',')
-                    append(if (result.body == null) "null" else jsString(result.body)).append(',')
-                    append(jsString(result.headers)).append(',')
-                    append(if (result.binary) "true" else "false")
-                    append(')')
+                httpSlots.withPermit {
+                    val result = doHttp(url, method, headersJson, body, binary)
+                    val js = buildString {
+                        append("window.__mfHttpResolve(")
+                        append(jsString(callId)).append(',')
+                        append(result.status).append(',')
+                        append(if (result.body == null) "null" else jsString(result.body)).append(',')
+                        append(jsString(result.headers)).append(',')
+                        append(if (result.binary) "true" else "false")
+                        append(')')
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (webView === target) {
+                            val _ = runCatching { target.evaluateJavascript(js, null) }
+                        }
                 }
-                withContext(Dispatchers.Main) { webView?.evaluateJavascript(js, null) }
+                }
             }
         }
 
@@ -178,14 +209,26 @@ object MusicFreeRuntime {
                         responseType.startsWith("audio/") ||
                         responseType.contains("octet-stream") ||
                         responseType.contains("mpeg")
-                    val bodyText = if (wantBinary) {
-                        response.body()?.bytes()?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
-                    } else {
-                        response.body()?.string()
+                    val responseBody = response.body()
+                    val bytes = responseBody?.byteStream()?.use { readBounded(it, if (wantBinary) 8_000_000 else 4_000_000) }
+                    val bodyText = bytes?.let {
+                        if (wantBinary) Base64.encodeToString(it, Base64.NO_WRAP)
+                        else String(it, responseBody.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
                     }
                     HttpResult(response.code(), bodyText, headers.toString(), wantBinary)
                 }
             }.getOrDefault(HttpResult(-1, null, "{}", false))
+        }
+
+        private fun readBounded(input: InputStream, limit: Int): ByteArray {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) return output.toByteArray()
+                if (output.size() + read > limit) throw IOException("音源响应过大")
+                output.write(buffer, 0, read)
+            }
         }
 
         private fun defaultMediaType(body: String?): MediaType? {
@@ -339,9 +382,16 @@ object MusicFreeRuntime {
             append("else{").append(JS_BRIDGE).append(".resolve(__id,JSON.stringify(__r===undefined?null:__r));}")
             append("}catch(e){").append(JS_BRIDGE).append(".resolve(__id,null);}})()")
         }
-        withContext(Dispatchers.Main) { wv.evaluateJavascript(full, null) }
         val result = try {
+            withContext(Dispatchers.Main) {
+                if (webView !== wv) deferred.complete(null)
+                else wv.evaluateJavascript(full, null)
+            }
             withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         } finally {
             pending.remove(callId)
         }
@@ -365,7 +415,9 @@ object MusicFreeRuntime {
         ok
     }
 
-    suspend fun reloadAll(): Int {
+    suspend fun reloadAll(): Int = loadLock.withLock { reloadPlugins() }
+
+    private suspend fun reloadPlugins(): Int {
         val startedAt = System.currentTimeMillis()
         val plugins = MusicFreePluginStore.enabledPlugins()
         loadedIds.clear()
@@ -464,9 +516,9 @@ object MusicFreeRuntime {
     }
 
     suspend fun prepare() {
-        val plugins = MusicFreePluginStore.enabledPlugins()
-        if (plugins.isEmpty()) return
-        if (plugins.all { it.id in loadedIds }) return
-        reloadAll()
+        loadLock.withLock {
+            val plugins = MusicFreePluginStore.enabledPlugins()
+            if (plugins.isNotEmpty() && plugins.any { it.id !in loadedIds }) reloadPlugins()
+        }
     }
 }

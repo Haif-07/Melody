@@ -10,6 +10,7 @@ import moe.melody.music.music.LocalLibrary
 import moe.melody.music.music.LyricoPlugins
 import moe.melody.music.music.MusicFreePluginStore
 import moe.melody.music.music.MusicLibrary
+import moe.melody.music.music.ListeningStatsStore
 import moe.melody.music.music.StreamApi
 import moe.melody.music.music.SuperIslandNotifier
 
@@ -18,6 +19,7 @@ class MelodyApp : Application() {
         super.onCreate()
         instance = this
         MusicLibrary.init(this)
+        ListeningStatsStore.init(this)
 
         MusicFreePluginStore.load()
         StreamApi.restorePreferredSources(this)

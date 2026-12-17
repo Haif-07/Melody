@@ -3,13 +3,14 @@ package moe.melody.music.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,6 +75,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+internal val SourcePageHorizontalPadding = 16.dp
 
 internal enum class SourceFilter(val label: String, val health: SourceHealth?) {
     ALL("全部", null), AVAILABLE("可用", SourceHealth.AVAILABLE),
@@ -142,14 +145,14 @@ internal fun SourceListControls(
     val iconSize = TopBarIconDefaults.Size - 4.dp
     val filterTint = if (enabled != SourceEnabledFilter.ALL || host != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
     val sortTint = if (sort != SourceListSort.PRIORITY) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = SourcePageHorizontalPadding)) {
         if (!selecting) GlassTabRow(
             tabs = SourceFilter.entries.map { it.label }, selectedIndex = filter.ordinal,
             onSelect = { onFilter(SourceFilter.entries[it]) }, backdrop = backdrop,
             modifier = Modifier.fillMaxWidth(), colors = GlassTabRowDefaults.primaryColors(),
         )
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(summary, modifier = Modifier.weight(1f), fontSize = 12.sp,
+            Text(summary, modifier = Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             if (!selecting) {
                 IconButton(
@@ -175,7 +178,7 @@ internal fun SourceListControls(
         if (!selecting && (enabled != SourceEnabledFilter.ALL || host != null)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(listOfNotNull(enabled.takeUnless { it == SourceEnabledFilter.ALL }?.label, host).joinToString(" · "),
-                    modifier = Modifier.weight(1f), fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+                    modifier = Modifier.weight(1f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MiuixTheme.colorScheme.primary)
                 TextButton("清除筛选", onClick = onClearFilters)
             }
         }
@@ -223,16 +226,16 @@ internal fun SourcePluginRow(
                 onLongClickLabel = if (selecting) null else "管理音源",
                 hapticFeedbackEnabled = false,
             ),
-        insideMargin = PaddingValues(12.dp), colors = cardGlassColors(),
+        insideMargin = PaddingValues(16.dp), colors = cardGlassColors(),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (selecting) {
-                Checkbox(
-                    state = if (selected) ToggleableState.On else ToggleableState.Off,
-                    onClick = onSelect, modifier = Modifier.size(44.dp).semantics { contentDescription = "选择 ${plugin.displayName}" },
-                )
-            } else {
-                Text(priority.toString().padStart(2, '0'), modifier = Modifier.width(24.dp),
+        Row(modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                if (selecting) {
+                    Checkbox(state = if (selected) ToggleableState.On else ToggleableState.Off,
+                        onClick = onSelect, modifier = Modifier.size(44.dp).semantics {
+                            contentDescription = "选择 ${plugin.displayName}"
+                        })
+                } else Text(priority.toString().padStart(2, '0'),
                     color = if (preferred) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 12.sp)
             }
@@ -250,27 +253,29 @@ internal fun SourcePluginRow(
                 Text(
                     text = if (result == null) "未测试" else result.summary +
                         if (result.health == SourceHealth.AVAILABLE) " · ${result.durationMs} ms" else "",
-                    fontSize = 12.sp, color = sourceHealthColor(health), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    fontSize = 12.sp, color = sourceHealthColor(health), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             if (selecting) {
                 Text(if (plugin.enabled) "启用" else "停用", fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             } else {
-                Switch(checked = plugin.enabled, onCheckedChange = { onToggle() }, enabled = !busy)
-                TopBarSlotGlassButton(
-                    onClick = { expanded = true },
-                    modifier = Modifier.glassPopupAnchor(anchor, GlassTopAppBarDefaults.ButtonSize / 2, floating = true),
-                ) {
-                    Icon(MiuixIcons.Symbol.More.toImageVector(), "${plugin.displayName}更多操作",
-                        modifier = Modifier.size(20.dp).glassPopupAnchorContent(anchor))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Switch(checked = plugin.enabled, onCheckedChange = { onToggle() }, enabled = !busy)
+                    TopBarSlotGlassButton(
+                        onClick = { expanded = true },
+                        modifier = Modifier.glassPopupAnchor(anchor, GlassTopAppBarDefaults.ButtonSize / 2, floating = true),
+                    ) {
+                        Icon(MiuixIcons.Symbol.More.toTopBarVector(), "${plugin.displayName}更多操作",
+                            modifier = Modifier.size(TopBarIconDefaults.Size).glassPopupAnchorContent(anchor), tint = MiuixTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }
     }
     GlassMenuSectionsPopup(
         expanded = expanded, anchor = anchor, backdrop = backdrop,
-        anchorContent = { Icon(MiuixIcons.Symbol.More.toImageVector(), null, modifier = Modifier.size(20.dp)) },
+        anchorContent = { Icon(MiuixIcons.Symbol.More.toTopBarVector(), null, modifier = Modifier.size(TopBarIconDefaults.Size)) },
         onDismiss = { expanded = false },
         sections = listOf(
             GlassMenuSection(listOf(
@@ -288,7 +293,7 @@ internal fun SourcePluginRow(
 @Composable
 internal fun SourceTestStatus(progress: SourceTestProgress) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).cardGlass(RoundedCornerShape(20.dp)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = SourcePageHorizontalPadding).cardGlass(RoundedCornerShape(20.dp)),
         insideMargin = PaddingValues(16.dp), colors = cardGlassColors(),
     ) {
         Text(

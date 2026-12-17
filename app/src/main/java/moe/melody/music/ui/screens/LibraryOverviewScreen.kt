@@ -106,6 +106,7 @@ fun LibraryOverviewScreen(
     onMore: (Song) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (SavedAlbum) -> Unit,
+    onOpenAlbumShelf: () -> Unit,
     onOpenArtist: (FollowedArtist) -> Unit,
     onOpenFollowedArtists: () -> Unit,
     onOpenLocalSongs: () -> Unit,
@@ -169,7 +170,7 @@ fun LibraryOverviewScreen(
     val overviewPlaylists = remember(playlists, favorites, favoritesCover) {
         listOf(favoritesPlaylist(favorites, favoritesCover)) + playlists.take(5)
     }
-    val recentSongs = remember(history) { history.filterNot { it.isRadio }.take(3) }
+    val recentSongs = remember(history) { history.asReversed().filterNot { it.isRadio }.take(3) }
     val profileFollowedArtists = remember(followedArtists) {
         followedArtists.asReversed().take(15)
     }
@@ -222,7 +223,11 @@ fun LibraryOverviewScreen(
                     if (index > 0) Spacer(Modifier.height(SectionSpacing))
                     when (module) {
                         LibraryModule.ALBUM_SHELF -> {
-                            SectionHeading(text = "专辑架", startPadding = titleStart, endPadding = titleEnd)
+                            Row(Modifier.fillMaxWidth().padding(start = titleStart, end = titleEnd),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                SectionHeading(text = "专辑架", modifier = Modifier.weight(1f))
+                                TextButton(text = "横屏展示", onClick = onOpenAlbumShelf)
+                            }
                             if (shelfAlbums.isEmpty()) {
                                 Card(
                                     cornerRadius = 20.dp,
@@ -657,7 +662,7 @@ private fun LibraryPlaylistSection(
 fun RecentSongsScreen(onBack: () -> Unit, backdrop: LayerBackdrop,
     onPlay: (List<Song>, Int) -> Unit, onMore: (Song) -> Unit) {
     val history by MusicLibrary.history.collectAsState()
-    val songs = remember(history) { history.filterNot { it.isRadio } }
+    val songs = remember(history) { history.asReversed().filterNot { it.isRadio } }
     DetailPage(title = "最近播放", onBack = onBack, backdrop = backdrop, header = {}) {
         if (songs.isEmpty()) item {
             Text("还没有播放记录", modifier = Modifier.fillMaxWidth().padding(24.dp),

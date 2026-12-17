@@ -349,11 +349,13 @@ object MediaCache {
             val preferredPlugin = uri.getQueryParameter("sp").orEmpty()
             val real = resolveBlocking(id, br, source, title, artist, album, preferredPlugin)
             if (real.isNullOrBlank()) {
-                return attach(upstreamFactory.createDataSource()).open(dataSpec)
+                throw IOException("音源未返回可用的播放地址")
             }
             return try {
                 openResolved(real)
             } catch (e: Exception) {
+                val _ = runCatching { delegate?.close() }
+                delegate = null
                 StreamApi.invalidateStreamUrl(id, br, source)
                 val fresh = resolveBlocking(id, br, source, title, artist, album, preferredPlugin)
                 if (fresh.isNullOrBlank()) throw e
@@ -382,8 +384,7 @@ object MediaCache {
             delegate?.responseHeaders ?: emptyMap()
 
         override fun close() {
-            delegate?.close()
-            delegate = null
+            try { delegate?.close() } finally { delegate = null }
         }
 
         class Factory(
@@ -408,7 +409,15 @@ object MediaCache {
             delegate?.addTransferListener(listener)
         }
 
-        override fun open(dataSpec: DataSpec): Long {
+        override fun open(dataSpec: DataSpec): Long = try {
+            openSource(dataSpec)
+        } catch (failure: Exception) {
+            val _ = runCatching { close() }
+            if (failure is IOException) throw failure
+            throw IOException("无法打开音源，请检查地址或更换音源", failure)
+        }
+
+        private fun openSource(dataSpec: DataSpec): Long {
             val scheme = dataSpec.uri.scheme?.lowercase()
             val host = dataSpec.uri.host.orEmpty()
             val liveStream = host.equals("listen.moe", ignoreCase = true) ||
@@ -442,8 +451,7 @@ object MediaCache {
             delegate?.responseHeaders ?: emptyMap()
 
         override fun close() {
-            delegate?.close()
-            delegate = null
+            try { delegate?.close() } finally { delegate = null }
         }
 
         class Factory(

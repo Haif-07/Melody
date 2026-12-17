@@ -10,6 +10,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -45,11 +46,17 @@ internal object SourceApi {
         raw?.takeIf { it.trimStart().startsWith("{") }
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
 
+    private suspend fun callRaw(plugin: MusicFreePlugin, method: String, vararg args: Any?): String? = try {
+        MusicFreeRuntime.call(plugin.id, method, *args)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) { null }
+
     suspend fun call(plugin: MusicFreePlugin, method: String, vararg args: Any?): JSONObject? =
-        asObject(MusicFreeRuntime.call(plugin.id, method, *args))
+        asObject(callRaw(plugin, method, *args))
 
     suspend fun callArray(plugin: MusicFreePlugin, method: String, vararg args: Any?): JSONArray? {
-        val raw = MusicFreeRuntime.call(plugin.id, method, *args) ?: return null
+        val raw = callRaw(plugin, method, *args) ?: return null
         return raw.takeIf { it.trimStart().startsWith("[") }
             ?.let { runCatching { JSONArray(it) }.getOrNull() }
     }
@@ -142,8 +149,11 @@ internal object SourceApi {
 
     suspend fun media(plugin: MusicFreePlugin, item: JSONObject, br: Int): MediaSource? {
         val obj = call(plugin, "getMediaSource", item, qualityOf(br)) ?: return null
-        val url = textOf(obj, "url").trim()
-        if (!CoverUrls.isHttp(url)) return null
+        return mediaFrom(obj)
+    }
+
+    internal fun mediaFrom(obj: JSONObject): MediaSource? {
+        val url = okhttp3.HttpUrl.parse(textOf(obj, "url").trim())?.toString() ?: return null
         val headers = LinkedHashMap<String, String>()
         obj.optJSONObject("headers")?.let { node ->
             val names = node.names()
@@ -151,7 +161,8 @@ internal object SourceApi {
                 for (i in 0 until names.length()) {
                     val key = names.optString(i)
                     val value = node.optString(key)
-                    if (key.isNotBlank() && value.isNotBlank()) headers[key] = value
+                    if (key.isNotBlank() && value.isNotBlank() &&
+                        runCatching { okhttp3.Headers.Builder().add(key, value) }.isSuccess) headers[key] = value
                 }
             }
         }
@@ -1190,7 +1201,7 @@ object StreamApi {
             ?: return@withContext null
         val target = SourceApi.enabled(pluginId) ?: return@withContext null
         val itemId = override?.matched?.id ?: id
-        val item = SourceApi.itemFor(itemId, target)
+        val item = SourceApi.itemFor(itemId, target, title, artist)
         val media = SourceApi.media(target, item, br) ?: return@withContext null
         rememberResolved(id, br, source, media)
         media.url
@@ -1240,7 +1251,7 @@ object StreamApi {
         return null
     }
 
-    suspend fun fallbackPlaybackSource(song: Song, br: Int): Song? = withContext(Dispatchers.IO) {
+    suspend fun fallbackPlaybackSource(song: Song, br: Int, excludedPlugins: Set<String> = emptySet()): Song? = withContext(Dispatchers.IO) {
         if (!song.isOnline) return@withContext null
         MusicFreePluginStore.load()
         MusicFreeRuntime.prepare()
@@ -1250,6 +1261,7 @@ object StreamApi {
         val from = order.indexOf(current)
         val chain = if (from < 0) order else order.drop(from + 1) + order.take(from)
         for (pluginId in chain) {
+            if (pluginId in excludedPlugins) continue
             val hit = pick(pluginId, song.name, song.artistText, br, song.durationMs, probe = true) ?: continue
             val (media, matched) = hit
             sourceOverrides[song.id] = SourceOverride(pluginId, matched)

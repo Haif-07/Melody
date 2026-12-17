@@ -8,8 +8,10 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.RenderProcessGoneDetail
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -137,9 +139,11 @@ object LyricoRuntime {
 
     fun reset() {
         loadedKeys.clear()
+        pending.values.forEach { it.complete(null) }
         pending.clear()
         val view = webView
         webView = null
+        if (pageReady.isActive) pageReady.complete(Unit)
         pageReady = CompletableDeferred()
         if (view != null) {
             mainHandler.post {
@@ -154,6 +158,7 @@ object LyricoRuntime {
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun ensureWebView(): WebView? = withContext(Dispatchers.Main) {
         webView ?: runCatching {
+            val ready = pageReady
             val context = MelodyApp.instance.applicationContext
             val shim = runCatching {
                 context.assets.open(SHIM_ASSET).bufferedReader().use { it.readText() }
@@ -169,13 +174,17 @@ object LyricoRuntime {
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(target: WebView?, loadedUrl: String?) {
                         val finish = {
-                            val _ = runCatching { if (pageReady.isActive) pageReady.complete(Unit) }
+                            val _ = runCatching { if (ready.isActive) ready.complete(Unit) }
                         }
                         if (shim.isNotBlank()) {
                             evaluateJavascript(shim, { finish() })
                         } else {
                             finish()
                         }
+                    }
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        if (webView === view) reset()
+                        return true
                     }
                 }
                 addJavascriptInterface(HostBridge(), JS_BRIDGE)
@@ -207,9 +216,16 @@ object LyricoRuntime {
             append("else{").append(JS_BRIDGE).append(".resolve(__id,JSON.stringify(__r===undefined?null:__r));}")
             append("}catch(e){").append(JS_BRIDGE).append(".resolve(__id,null);}})()")
         }
-        withContext(Dispatchers.Main) { view.evaluateJavascript(full, null) }
         val result = try {
+            withContext(Dispatchers.Main) {
+                if (webView !== view) deferred.complete(null)
+                else view.evaluateJavascript(full, null)
+            }
             withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         } finally {
             pending.remove(callId)
         }

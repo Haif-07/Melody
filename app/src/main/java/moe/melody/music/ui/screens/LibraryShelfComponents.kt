@@ -129,6 +129,7 @@ internal fun LibraryAlbumShelf(
     contentStartInset: Dp,
     contentEndInset: Dp,
     active: Boolean = true,
+    maxCoverSize: Dp = 240.dp,
 ) {
     if (albums.isEmpty()) return
     val position = rememberSaveable { mutableFloatStateOf((albums.size / 2).toFloat()) }
@@ -147,7 +148,7 @@ internal fun LibraryAlbumShelf(
             maxWidth >= 600.dp -> 0.23f
             else -> 0.425f
         }
-        val coverSize = minOf(240.dp, maxWidth * widthFraction) * 0.94f
+        val coverSize = minOf(maxCoverSize, maxWidth * widthFraction) * 0.94f
         val density = LocalDensity.current
         val pageSpacingPx = with(density) { (coverSize.toPx() * AlbumShelfFrontSpread).coerceAtLeast(1f) }
         val snapVelocityThreshold = with(density) { 400.dp.toPx() }

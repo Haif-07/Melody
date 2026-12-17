@@ -249,6 +249,8 @@ import moe.melody.music.ui.screens.DownloadSettingsScreen
 import moe.melody.music.ui.screens.PlaybackSettingsScreen
 import moe.melody.music.ui.glass.localGlassTopAppBarContext
 import moe.melody.music.ui.screens.SettingsScreen
+import moe.melody.music.ui.screens.ProfileScreen
+import moe.melody.music.ui.screens.AlbumShelfScreen
 import moe.melody.music.ui.screens.WallpaperScreen
 import moe.melody.music.ui.theme.HyperTheme
 import moe.melody.music.ui.utils.BottomDockInset
@@ -308,7 +310,7 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 import moe.melody.music.ui.components.SheetCard
 import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 
-private val TAB_TITLES = listOf("首页", "榜单", "曲库", "设置")
+private val TAB_TITLES = listOf("首页", "榜单", "曲库", "个人")
 
 private const val PlayerPageShrink = 0.15f
 private const val PlayerPageMaxBlurPx = 36f
@@ -353,6 +355,7 @@ private sealed interface MusicRoute : NavKey {
     data class Playlists(override val navId: Long = 0L) : MusicRoute
     data class LibraryContent(val selectedTab: Int, override val navId: Long = 0L) : MusicRoute
     data class SettingsHome(override val navId: Long = 0L) : MusicRoute
+    data class AlbumShelf(override val navId: Long = 0L) : MusicRoute
     data class OnlinePlaylist(
         val playlistId: String,
         val playlistName: String,
@@ -623,6 +626,15 @@ fun MelodyApp() {
     val containerPreviewCovers = remember { mutableMapOf<NavKey, String>() }
 
     val route = navBackStack.lastOrNull() as? MusicRoute
+    val albumShelfOpen = route is MusicRoute.AlbumShelf
+    DisposableEffect(context, albumShelfOpen) {
+        val activity = context as? Activity
+        val previousOrientation = activity?.requestedOrientation
+        if (albumShelfOpen) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            if (albumShelfOpen && previousOrientation != null) activity.requestedOrientation = previousOrientation
+        }
+    }
     fun stampRoute(target: MusicRoute): MusicRoute = when (target) {
             is MusicRoute.Artist -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.ArtistContent -> target.copy(navId = routeSeq.incrementAndGet())
@@ -632,6 +644,7 @@ fun MelodyApp() {
             is MusicRoute.Playlists -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.LibraryContent -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.SettingsHome -> target.copy(navId = routeSeq.incrementAndGet())
+            is MusicRoute.AlbumShelf -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.OnlinePlaylist -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.Favorites -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.History -> target.copy(navId = routeSeq.incrementAndGet())
@@ -1383,7 +1396,9 @@ fun MelodyApp() {
 
                     2 -> Unit
 
-                    3 -> Unit
+                    3 -> TopBarSlotGlassButton(onClick = { navigateFromPlayer(MusicRoute.SettingsHome()) }) {
+                        TopBarIcon(MiuixIcons.Symbol.Settings, "设置", tint = MiuixTheme.colorScheme.onSurface)
+                    }
                 }
             },
         )
@@ -1612,7 +1627,7 @@ fun MelodyApp() {
                 },
                                     onOpenLocalLibrary = { pushRoute(MusicRoute.ScanMusic()) },
                                     onOpenCloudServers = { pushRoute(MusicRoute.CloudServerSettings()) },
-                                    onOpenSettings = { selectTab(3) },
+                                    onOpenSettings = { pushRoute(MusicRoute.SettingsHome()) },
                                     onOpenSourceSettings = { pushRoute(MusicRoute.SourceSettings()) },
                                     topInset = pagePadding.calculateTopPadding(),
                                     bottomInset = pagePadding.calculateBottomPadding(),
@@ -1656,6 +1671,7 @@ fun MelodyApp() {
                                 onOpenPlaylist = { playlist ->
                                     navigateFromPlayer(MusicRoute.PlaylistDetail(playlistId = playlist.id))
                                 },
+                                onOpenAlbumShelf = { navigateFromPlayer(MusicRoute.AlbumShelf()) },
                                 onOpenAlbum = { album ->
                                     navigateFromPlayer(MusicRoute.Album(name = album.name, artist = album.artist,
                                         albumId = album.albumId, albumMid = album.albumMid, pluginId = album.pluginId,
@@ -1694,25 +1710,17 @@ fun MelodyApp() {
                                 contentEndInset = cutoutEnd,
                             )
 
-                            3 -> SettingsScreen(
+                            3 -> ProfileScreen(
                                 topInset = pagePadding.calculateTopPadding(),
                                 bottomInset = pagePadding.calculateBottomPadding() + 12.dp,
                                 scrollBehavior = settingsScrollBehavior,
                                 contentStartInset = contentStartInset,
                                 contentEndInset = cutoutEnd,
-                                onOpenWallpaper = { navigateFromPlayer(MusicRoute.Wallpaper()) },
-                                onOpenPlayerSettings = { navigateFromPlayer(MusicRoute.PlayerSettings()) },
-                                onOpenPlayInterfaceSettings = { navigateFromPlayer(MusicRoute.PlayInterfaceSettings()) },
-                                onOpenLyricsSettings = { navigateFromPlayer(MusicRoute.LyricsSettings()) },
-                                onOpenPlaybackSettings = { navigateFromPlayer(MusicRoute.PlaybackSettings()) },
-                                onOpenSourceSettings = { navigateFromPlayer(MusicRoute.SourceSettings()) },
-                                onOpenDownloadSettings = { navigateFromPlayer(MusicRoute.DownloadSettings()) },
-                                onOpenDataSettings = { navigateFromPlayer(MusicRoute.DataSettings()) },
-                                onOpenLabSettings = { navigateFromPlayer(MusicRoute.LabSettings()) },
-                                onOpenScanMusic = { navigateFromPlayer(MusicRoute.ScanMusic()) },
-                                onOpenCloudServerSettings = { navigateFromPlayer(MusicRoute.CloudServerSettings()) },
-                                onOpenAbout = { navigateFromPlayer(MusicRoute.AboutApp()) },
-                                onOpenCheckUpdate = { navigateFromPlayer(MusicRoute.CheckUpdate()) },
+                                active = selectedTab.intValue == 3 && !overlayVisible && !playerState.isExpanded,
+                                onOpenRecent = { navigateFromPlayer(MusicRoute.History()) },
+                                onOpenFavorites = { navigateFromPlayer(MusicRoute.Favorites()) },
+                                onOpenAlbums = { navigateFromPlayer(MusicRoute.AlbumShelf()) },
+                                onPlay = { list, index -> playList(list, index, hapticFeedback = false) },
                             )
 
                             else -> Unit
@@ -1722,6 +1730,16 @@ fun MelodyApp() {
                         }
                         }
                     }
+                }
+            }
+            entry<MusicRoute.AlbumShelf> {
+                NavPage { pageBackdrop ->
+                    AlbumShelfScreen(onBack = { popRoute() }, backdrop = pageBackdrop,
+                        onOpenAlbum = { album ->
+                            pushRoute(MusicRoute.Album(name = album.name, artist = album.artist,
+                                albumId = album.albumId, albumMid = album.albumMid, pluginId = album.pluginId,
+                                collectedAlbum = album))
+                        })
                 }
             }
             entry<MusicRoute.LibraryContent> { current ->
