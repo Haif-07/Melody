@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+
+internal val LocalSystemBarsHidden = staticCompositionLocalOf { false }
 
 @Composable
 internal fun StableTopAppBarInset(content: @Composable () -> Unit) {
@@ -22,7 +25,8 @@ internal fun StableTopAppBarInset(content: @Composable () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(
-                WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.captionBar)
+                (if (LocalSystemBarsHidden.current) WindowInsets.captionBar
+                else WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.captionBar))
                     .only(WindowInsetsSides.Top),
             )
             .consumeWindowInsets(WindowInsets.systemBars.only(WindowInsetsSides.Top)),
@@ -34,6 +38,7 @@ internal fun StableTopAppBarInset(content: @Composable () -> Unit) {
 @Composable
 internal fun Modifier.stableTopAppBarHorizontalInsets(): Modifier =
     windowInsetsPadding(
-        WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
+        (if (LocalSystemBarsHidden.current) WindowInsets.displayCutout
+        else WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility))
             .only(WindowInsetsSides.Horizontal),
     )

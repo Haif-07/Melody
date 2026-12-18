@@ -26,6 +26,7 @@ object MusicLibrary {
     private const val PREFS = "music_prefs"
     private const val KEY_HISTORY = "history"
     private const val KEY_PLAYLISTS = "playlists"
+    private const val KEY_PLAYLIST_CARD_ORDER = "playlist_card_order"
     private const val KEY_FAVORITES = "favorites"
     private const val KEY_FAVORITES_COVER = "favorites_cover"
     private const val KEY_FOLLOWED_ARTISTS = "followed_artists"
@@ -114,6 +115,9 @@ object MusicLibrary {
     private const val KEY_RADIO_SESSION = "radio_session_station"
     private const val KEY_RADIO_MODE_ENABLED = "radio_mode_enabled"
     private const val KEY_LIBRARY_MODULES = "library_modules"
+    private const val KEY_LIBRARY_MODULE_ORDER = "library_module_order"
+    private const val KEY_PROFILE_MODULE_ORDER = "profile_module_order"
+    private const val KEY_HIDDEN_PROFILE_MODULES = "hidden_profile_modules"
     private const val KEY_LIBRARY_ALBUM_SHELF_MIGRATED = "library_album_shelf_migrated"
 
     private const val MAX_HISTORY = 200
@@ -157,6 +161,8 @@ object MusicLibrary {
 
     private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
     val playlists: StateFlow<List<Playlist>> = _playlists
+    private val _playlistCardOrder = MutableStateFlow<List<String>>(emptyList())
+    val playlistCardOrder: StateFlow<List<String>> = _playlistCardOrder
 
     private val _favorites = MutableStateFlow<List<Song>>(emptyList())
     val favorites: StateFlow<List<Song>> = _favorites
@@ -190,6 +196,10 @@ object MusicLibrary {
 
         _settings.value = loadSettings()
         _favoritesCover.value = prefs.getString(KEY_FAVORITES_COVER, "").orEmpty()
+        _playlistCardOrder.value = runCatching {
+            val saved = JSONArray(prefs.getString(KEY_PLAYLIST_CARD_ORDER, "[]"))
+            (0 until saved.length()).map { saved.getString(it) }.distinct()
+        }.getOrDefault(emptyList())
         _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 2)
         _librarySort.value = loadLibrarySort()
 
@@ -345,6 +355,10 @@ object MusicLibrary {
         autoResume = prefs.getBoolean(KEY_AUTO_RESUME, false),
         radioModeEnabled = prefs.getBoolean(KEY_RADIO_MODE_ENABLED, false),
         libraryModules = loadLibraryModules(),
+        libraryModuleOrder = LibraryModule.decodeOrder(prefs.getString(KEY_LIBRARY_MODULE_ORDER, null)
+            ?: prefs.getString(KEY_LIBRARY_MODULES, null)),
+        profileModuleOrder = ProfileModule.decodeOrder(prefs.getString(KEY_PROFILE_MODULE_ORDER, null)),
+        hiddenProfileModules = ProfileModule.decodeKeys(prefs.getString(KEY_HIDDEN_PROFILE_MODULES, null)).toSet(),
         audioFade = prefs.getBoolean(KEY_AUDIO_FADE, true),
         nativePreviousSwitch = prefs.getBoolean(KEY_NATIVE_PREVIOUS, false),
         showLyricRoman = prefs.getBoolean(KEY_SHOW_LYRIC_ROMAN, false),
@@ -809,22 +823,37 @@ object MusicLibrary {
 
     private fun loadLibraryModules(): List<LibraryModule> {
         val saved = prefs.getString(KEY_LIBRARY_MODULES, null) ?: return LibraryModule.DEFAULTS
-        val keys = saved.split(',').toMutableSet()
+        val modules = LibraryModule.decodeKeys(saved).toMutableList()
         if (!prefs.getBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, false)) {
-            keys += LibraryModule.ALBUM_SHELF.key
+            if (LibraryModule.ALBUM_SHELF !in modules) modules.add(0, LibraryModule.ALBUM_SHELF)
             prefs.edit()
-                .putString(KEY_LIBRARY_MODULES, LibraryModule.entries.filter { it.key in keys }.joinToString(",") { it.key })
+                .putString(KEY_LIBRARY_MODULES, modules.joinToString(",") { it.key })
                 .putBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, true)
                 .apply()
         }
-        return LibraryModule.entries.filter { it.key in keys }
+        return modules
     }
 
     fun setLibraryModules(modules: List<LibraryModule>) {
-        val normalized = LibraryModule.entries.filter { it in modules }
-        _settings.value = _settings.value.copy(libraryModules = normalized)
-        prefs.edit().putString(KEY_LIBRARY_MODULES, normalized.joinToString(",") { it.key })
+        setLibraryLayout(LibraryModule.ordered(modules + _settings.value.libraryModuleOrder),
+            LibraryModule.entries.filterNot { it in modules }.toSet())
+    }
+
+    fun setLibraryLayout(order: List<LibraryModule>, hidden: Set<LibraryModule>) {
+        val normalized = LibraryModule.ordered(order)
+        val visible = normalized.filterNot { it in hidden }
+        _settings.value = _settings.value.copy(libraryModules = visible, libraryModuleOrder = normalized)
+        prefs.edit().putString(KEY_LIBRARY_MODULES, visible.joinToString(",") { it.key })
+            .putString(KEY_LIBRARY_MODULE_ORDER, normalized.joinToString(",") { it.key })
             .putBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, true).apply()
+    }
+
+    fun setProfileLayout(order: List<ProfileModule>, hidden: Set<ProfileModule>) {
+        val normalized = ProfileModule.ordered(order)
+        _settings.value = _settings.value.copy(profileModuleOrder = normalized, hiddenProfileModules = hidden)
+        prefs.edit().putString(KEY_PROFILE_MODULE_ORDER, normalized.joinToString(",") { it.key })
+            .putString(KEY_HIDDEN_PROFILE_MODULES, normalized.filter { it in hidden }.joinToString(",") { it.key })
+            .apply()
     }
 
     fun setAdvancedMaterial(enabled: Boolean) {
@@ -1202,6 +1231,7 @@ object MusicLibrary {
         if (id == FAVORITES_PLAYLIST_ID) _favoritesCover.value else playlist(id)?.cover.orEmpty()
 
     fun renamePlaylist(id: String, name: String) {
+        if (id == FAVORITES_PLAYLIST_ID) return
         val list = _playlists.value.map {
             if (it.id == id) it.copy(name = name.trim().ifBlank { it.name }) else it
         }
@@ -1210,6 +1240,7 @@ object MusicLibrary {
     }
 
     fun deletePlaylist(id: String) {
+        if (id == FAVORITES_PLAYLIST_ID) return
         val list = _playlists.value.filterNot { it.id == id }
         setPlaylists(list)
         persistPlaylists(list)
@@ -1217,7 +1248,8 @@ object MusicLibrary {
 
     fun deletePlaylists(ids: Collection<String>) {
         if (ids.isEmpty()) return
-        val removed = ids.toSet()
+        val removed = ids.filterNot { it == FAVORITES_PLAYLIST_ID }.toSet()
+        if (removed.isEmpty()) return
         val current = _playlists.value
         val list = current.filterNot { it.id in removed }
         if (list.size == current.size) return
@@ -1269,15 +1301,18 @@ object MusicLibrary {
 
     fun applyPlaylistCardsOrder(ordered: List<Playlist>) {
         if (ordered.isEmpty()) return
-        val visibleIds = ordered.mapTo(HashSet(ordered.size)) { it.id }
-        var cursor = 0
-        val merged = _playlists.value.map { playlist ->
-            if (playlist.id in visibleIds) ordered[cursor++] else playlist
-        }
         val current = _playlists.value
-        if (merged.size == current.size && merged.indices.all { merged[it].id == current[it].id }) return
-        setPlaylists(merged)
-        persistPlaylists(merged)
+        val ids = PlaylistCardOrder.orderedIds(ordered.map { it.id } + _playlistCardOrder.value, current.map { it.id })
+        if (ids != _playlistCardOrder.value) {
+            _playlistCardOrder.value = ids
+            prefs.edit().putString(KEY_PLAYLIST_CARD_ORDER, JSONArray(ids).toString()).apply()
+        }
+        val entries = current.associateBy { it.id }
+        val merged = ids.mapNotNull(entries::get)
+        if (merged.map { it.id } != current.map { it.id }) {
+            setPlaylists(merged)
+            persistPlaylists(merged)
+        }
     }
 
     fun applyPlaylistOrder(playlistId: String, ordered: List<Song>) {

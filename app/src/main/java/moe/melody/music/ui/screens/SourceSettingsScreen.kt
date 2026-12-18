@@ -283,7 +283,7 @@ fun SourceSettingsScreen(
                 )
                 progress?.let { SourceTestStatus(it) }
                 if (undoRemoved.isNotEmpty()) Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = SourcePageHorizontalPadding).cardGlass(RoundedCornerShape(16.dp)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).cardGlass(RoundedCornerShape(16.dp)),
                     insideMargin = PaddingValues(12.dp), colors = cardGlassColors(),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,7 +299,7 @@ fun SourceSettingsScreen(
         }
         if (visiblePlugins.isEmpty()) item(key = "source-empty", contentType = "empty") {
             Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SourcePageHorizontalPadding).cardGlass(RoundedCornerShape(20.dp)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).cardGlass(RoundedCornerShape(20.dp)),
                 insideMargin = PaddingValues(24.dp), colors = cardGlassColors(),
             ) {
                 Text(if (plugins.isEmpty()) "尚未导入音源，点击右上角添加" else "没有匹配的音源",
@@ -314,7 +314,7 @@ fun SourceSettingsScreen(
                 plugin = plugin, priority = (indexById[plugin.id] ?: index) + 1,
                 preferred = orderedPlugins.firstOrNull { it.enabled }?.id == plugin.id,
                 selecting = selecting, selected = plugin.id in selectedIds, busy = busy, backdrop = popupBackdrop,
-                modifier = Modifier.padding(horizontal = SourcePageHorizontalPadding, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     .animateItem(fadeInSpec = tween(180), placementSpec = if (dragState.isDragging || dragState.settling || dragState.suppressPlacement) null
                         else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow), fadeOutSpec = tween(180))
                     .dragReorderItem(plugin.id, indexById[plugin.id] ?: index, dragState, reorderEnabled) { pluginGeoms() },

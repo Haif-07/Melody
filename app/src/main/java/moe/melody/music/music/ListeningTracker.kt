@@ -32,7 +32,7 @@ internal class ListeningTracker(private val zone: ZoneId = ZoneId.systemDefault(
         val increments = mutableListOf<ListeningIncrement>()
         if (duration > 0L && oldKey != null) {
             sessionDurationMs += duration
-            val play = !counted && sessionDurationMs >= 5_000L
+            val play = !counted && sessionDurationMs >= 30_000L
             if (play) counted = true
             var cursor = wallTimeMs - duration
             while (cursor < wallTimeMs) {

@@ -19,7 +19,6 @@ import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.Item
 import top.yukonga.miuix.kmp.icon.symbol.MultiSplitScreen
-import top.yukonga.miuix.kmp.icon.symbol.Recording
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.InsuranceFinance
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -38,9 +37,10 @@ internal fun HyperNavigationRail(
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
 ) {
-    val tabs = remember {
+    val melodyIcon = rememberMelodyLogoVector()
+    val tabs = remember(melodyIcon) {
         listOf(
-            MiuixIcons.Symbol.Recording.toImageVector() to "首页",
+            melodyIcon to "首页",
             MiuixIcons.Symbol.InsuranceFinance.toImageVector() to "榜单",
             MiuixIcons.Symbol.MultiSplitScreen.toImageVector() to "曲库",
             MiuixIcons.Symbol.ContactsCircle.toImageVector() to "个人",

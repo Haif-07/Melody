@@ -43,7 +43,6 @@ internal fun ImmersiveCoverBleed(
     }
 
     val density = LocalDensity.current
-    val skirtPx = with(density) { BleedSkirt.toPx() }
     val blurPx = with(density) { BleedBlurRadius.toPx() }
 
     Box(
@@ -56,7 +55,7 @@ internal fun ImmersiveCoverBleed(
                 val a = alpha()
 
                 translationY = rect.bottom - rect.height * ImmersiveCoverFeather * BleedAnchor
-                this.alpha = a * contentFade.value
+                this.alpha = a * contentFade.value * 0.32f
                 compositingStrategy = CompositingStrategy.Offscreen
 
                 renderEffect = if (a * contentFade.value > 0.002f) {
@@ -88,7 +87,8 @@ internal fun ImmersiveCoverBleed(
                 )
 
                 val fadeInEnd = (featherStart * (BleedAnchor - 1f)).coerceAtLeast(1f)
-                val skirt = skirtPx.coerceAtLeast(1f)
+                // Finish at the cover's lower edge so its colours do not wash over the controls.
+                val skirt = featherStart.coerceAtLeast(1f)
                 val stops = Array(TailStopCount) { index ->
                     val t = index / (TailStopCount - 1f)
                     val y = t * band
@@ -108,7 +108,7 @@ internal fun ImmersiveCoverBleed(
     )
 }
 
-internal const val ImmersiveCoverFeather = 0.14f
+internal const val ImmersiveCoverFeather = 0.18f
 
 private const val TailStopCount = 13
 
@@ -116,11 +116,9 @@ private const val BleedAnchor = 1.35f
 
 internal fun smoothstep(t: Float): Float = t * t * (3f - 2f * t)
 
-private val BleedBandHeight = 320.dp
+private val BleedBandHeight = 160.dp
 
-private val BleedSkirt = 180.dp
-
-private val BleedBlurRadius = 44.dp
+private val BleedBlurRadius = 24.dp
 
 internal fun immersiveFeatherBrush(
     feather: Float,
@@ -128,6 +126,7 @@ internal fun immersiveFeatherBrush(
     endY: Float = Float.POSITIVE_INFINITY,
 ): Brush {
     val edge = feather.coerceIn(0f, 0.5f)
+    val topEdge = (edge * 1.35f).coerceAtMost(0.5f)
     if (edge <= 0.001f) {
         return Brush.verticalGradient(
             0f to Color.Black,
@@ -139,7 +138,7 @@ internal fun immersiveFeatherBrush(
     val stops = ArrayList<Pair<Float, Color>>(TailStopCount * 2)
     for (index in 0 until TailStopCount) {
         val t = index / (TailStopCount - 1f)
-        stops += (edge * t) to Color.Black.copy(alpha = smoothstep(t))
+        stops += (topEdge * t) to Color.Black.copy(alpha = smoothstep(t))
     }
     for (index in 0 until TailStopCount) {
         val t = index / (TailStopCount - 1f)

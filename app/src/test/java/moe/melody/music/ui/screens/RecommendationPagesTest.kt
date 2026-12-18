@@ -8,6 +8,18 @@ class RecommendationPagesTest {
     private fun song(id: String, source: String = "test") =
         Song(id = id, name = id, artists = emptyList(), album = "", picId = "", lyricId = "", source = source)
 
+    @Test fun retainedCallbacksReadNewPagesAfterPlaybackAddsHistory() {
+        var current = RecommendationPages(listOf(song("initial")))
+        val count = { current.size }
+        val key = { index: Int -> current.keyAt(index) }
+        val content = { index: Int -> current.songAt(index) }
+        assertEquals(1, count())
+        current = RecommendationPages(listOf(song("initial"), song("played")))
+        assertEquals(2, count())
+        assertEquals("played", content(1)?.id)
+        assertNotEquals(key(0), key(1))
+    }
+
     @Test fun retainedCallbacksReadRefreshedPagesEvenAfterShrinkOrClear() {
         var current = RecommendationPages(List(7) { song("$it") })
         val count = { current.size }

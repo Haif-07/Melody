@@ -41,7 +41,6 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.MultiSplitScreen
-import top.yukonga.miuix.kmp.icon.symbol.Recording
 import top.yukonga.miuix.kmp.icon.symbol.InsuranceFinance
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -209,9 +208,10 @@ internal fun HyperBottomBar(
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
     val barBackdrop = if (advancedMaterial) hyperBackdrop else null
 
-    val tabIcons = remember {
+    val melodyIcon = rememberMelodyLogoVector()
+    val tabIcons = remember(melodyIcon) {
         listOf(
-            MiuixIcons.Symbol.Recording.toImageVector().scaledBottomBarIcon(),
+            melodyIcon.scaledBottomBarIcon(),
             MiuixIcons.Symbol.InsuranceFinance.toImageVector().scaledBottomBarIcon(),
             MiuixIcons.Symbol.MultiSplitScreen.toImageVector().scaledBottomBarIcon(),
             MiuixIcons.Symbol.ContactsCircle.toImageVector().scaledBottomBarIcon(),

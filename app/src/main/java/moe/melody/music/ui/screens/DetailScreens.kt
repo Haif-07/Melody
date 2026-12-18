@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import moe.melody.music.ui.components.LocalSystemBarsHidden
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -468,7 +469,8 @@ internal fun DetailPage(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout),
+        contentWindowInsets = if (LocalSystemBarsHidden.current) WindowInsets.displayCutout
+            else WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout),
         containerColor = if (
             !hideWallpaper && wallpaperState.showing
         ) {

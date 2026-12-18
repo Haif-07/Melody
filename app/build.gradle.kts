@@ -21,8 +21,8 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 71
-        versionName = (findProperty("appVersionName") as String?) ?: "2.6.0"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 80
+        versionName = (findProperty("appVersionName") as String?) ?: "2.6.9"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

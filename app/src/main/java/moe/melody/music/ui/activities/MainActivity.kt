@@ -251,6 +251,7 @@ import moe.melody.music.ui.glass.localGlassTopAppBarContext
 import moe.melody.music.ui.screens.SettingsScreen
 import moe.melody.music.ui.screens.ProfileScreen
 import moe.melody.music.ui.screens.AlbumShelfScreen
+import moe.melody.music.ui.utils.AlbumShelfSystemBarsEffect
 import moe.melody.music.ui.utils.albumShelfRestoreOrientation
 import moe.melody.music.ui.screens.WallpaperScreen
 import moe.melody.music.ui.theme.HyperTheme
@@ -628,6 +629,12 @@ fun MelodyApp() {
 
     val route = navBackStack.lastOrNull() as? MusicRoute
     val albumShelfOpen = route is MusicRoute.AlbumShelf
+    var albumShelfExpandedKey by remember { mutableStateOf<String?>(null) }
+    val albumShelfDetailOpen = albumShelfOpen && albumShelfExpandedKey != null
+    LaunchedEffect(albumShelfOpen) {
+        if (!albumShelfOpen) albumShelfExpandedKey = null
+    }
+    AlbumShelfSystemBarsEffect(active = albumShelfOpen)
     val orientationRestoration = remember { mutableStateOf<Job?>(null) }
     DisposableEffect(context, albumShelfOpen) {
         val activity = context as? Activity
@@ -742,6 +749,10 @@ fun MelodyApp() {
         pushRoute(route)
     }
     fun popRoute() {
+        if (albumShelfDetailOpen) {
+            albumShelfExpandedKey = null
+            return
+        }
         if (navBackStack.size > 1) {
             AnimationBooster.elevated()
             navBackStack.removeLastOrNull()
@@ -1228,7 +1239,7 @@ fun MelodyApp() {
 
     BackHandler(enabled = selectionActive) { exitSelection() }
 
-    BackHandler(enabled = !predictiveBack && navBackStack.size > 1 && !selectionActive) { popRoute() }
+    BackHandler(enabled = (!predictiveBack || albumShelfDetailOpen) && navBackStack.size > 1 && !selectionActive) { popRoute() }
 
     BackHandler(enabled = searchExpanded && !selectionActive && !playerState.isExpanded) {
         searchExpanded = false
@@ -1295,7 +1306,7 @@ fun MelodyApp() {
             }
         }
 
-        val withinPageBack = selectionActive || searchExpanded || playerState.isExpanded
+        val withinPageBack = selectionActive || searchExpanded || playerState.isExpanded || albumShelfDetailOpen
         val systemNavEventOwner = LocalNavigationEventDispatcherOwner.current
         val navEventOwner = systemNavEventOwner
             ?.takeIf { predictiveBack && !withinPageBack }
@@ -1743,10 +1754,8 @@ fun MelodyApp() {
                                 contentStartInset = contentStartInset,
                                 contentEndInset = cutoutEnd,
                                 active = selectedTab.intValue == 3 && !overlayVisible && !playerState.isExpanded,
-                                onOpenRecent = { navigateFromPlayer(MusicRoute.History()) },
                                 onOpenFavorites = { navigateFromPlayer(MusicRoute.Favorites()) },
                                 onOpenAlbums = { navigateFromPlayer(MusicRoute.AlbumShelf()) },
-                                onPlay = { list, index -> playList(list, index, hapticFeedback = false) },
                             )
 
                             else -> Unit
@@ -1764,12 +1773,9 @@ fun MelodyApp() {
                         LocalRailContentInset provides { 0.dp },
                         LocalRailObstructionStart provides { null },
                     ) {
-                    AlbumShelfScreen(onBack = { popRoute() }, backdrop = pageBackdrop,
-                        onOpenAlbum = { album ->
-                            pushRoute(MusicRoute.Album(name = album.name, artist = album.artist,
-                                albumId = album.albumId, albumMid = album.albumMid, pluginId = album.pluginId,
-                                collectedAlbum = album))
-                        })
+                    AlbumShelfScreen(expandedKey = albumShelfExpandedKey,
+                        onExpandedChange = { albumShelfExpandedKey = it },
+                        onPlay = { list, index -> playList(list, index, preferFirstSource = true) })
                     }
                 }
             }

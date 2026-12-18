@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,8 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import moe.melody.music.music.CoverSize
+import moe.melody.music.R
 import moe.melody.music.music.FollowedArtist
 import moe.melody.music.music.FollowedArtistAvatarCache
 import moe.melody.music.music.NetCover
@@ -78,10 +82,13 @@ import moe.melody.music.ui.effects.miuix.rememberSquircleShape
 import moe.melody.music.ui.utils.artistAlbumColumns
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import moe.melody.music.ui.components.SectionHeading
+import moe.melody.music.ui.components.SectionTitleHorizontalPadding
+import moe.melody.music.ui.components.SectionCardHorizontalPadding
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
@@ -167,8 +174,11 @@ fun LibraryOverviewScreen(
         cloudSongs.filterNot { HiddenLibrary.isFolderHidden(it.folderPath, hiddenFolderPaths) }
     }
 
-    val overviewPlaylists = remember(playlists, favorites, favoritesCover) {
-        listOf(favoritesPlaylist(favorites, favoritesCover)) + playlists.take(5)
+    val playlistCardOrder by MusicLibrary.playlistCardOrder.collectAsState()
+    val overviewPlaylists = remember(playlists, favorites, favoritesCover, playlistCardOrder) {
+        moe.melody.music.music.PlaylistCardOrder.arrange(
+            playlists, favoritesPlaylist(favorites, favoritesCover), playlistCardOrder,
+        ).take(6)
     }
     val recentSongs = remember(history) { history.asReversed().filterNot { it.isRadio }.take(3) }
     val profileFollowedArtists = remember(followedArtists) {
@@ -176,8 +186,8 @@ fun LibraryOverviewScreen(
     }
     val shelfAlbums = remember(savedAlbums) { savedAlbums.asReversed() }
 
-    val titlePad = 26.dp
-    val cardPad = 16.dp
+    val titlePad = SectionTitleHorizontalPadding
+    val cardPad = SectionCardHorizontalPadding
     val titleStart = titlePad + contentStartInset
     val titleEnd = titlePad + contentEndInset
     val cardStart = cardPad + contentStartInset
@@ -226,7 +236,13 @@ fun LibraryOverviewScreen(
                             Row(Modifier.fillMaxWidth().padding(start = titleStart, end = titleEnd),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 SectionHeading(text = "专辑架", modifier = Modifier.weight(1f))
-                                TextButton(text = "横屏展示", onClick = onOpenAlbumShelf)
+                                IconButton(onClick = onOpenAlbumShelf, backgroundColor = Color.Transparent,
+                                    minWidth = 40.dp, minHeight = 40.dp) {
+                                    Icon(painter = painterResource(R.drawable.ic_album_shelf_expand),
+                                        contentDescription = "横屏展示专辑", modifier = Modifier.size(20.dp)
+                                            .offset(y = (SectionHeadingTopPadding - SectionHeadingBottomPadding) / 2),
+                                        tint = MiuixTheme.colorScheme.onSurfaceSecondary)
+                                }
                             }
                             if (shelfAlbums.isEmpty()) {
                                 Card(
@@ -367,9 +383,11 @@ fun LibraryOverviewScreen(
     LibraryCustomizeDialog(
         show = showCustomize,
         modules = modules,
+        order = settings.libraryModuleOrder,
         onDismiss = { showCustomize = false },
-        onSave = { selected ->
-            MusicLibrary.setLibraryModules(selected)
+        onSave = { order, hidden ->
+            val selected = order.filterNot { it in hidden }
+            MusicLibrary.setLibraryLayout(order, hidden)
             showCustomize = false
             if (LibraryModule.LOCAL_SONGS in selected && LibraryModule.LOCAL_SONGS !in modules) {
                 onRequestLocalPermission()

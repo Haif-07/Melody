@@ -144,6 +144,14 @@ enum class LibraryModule(val key: String, val title: String) {
 
     companion object {
         val DEFAULTS = listOf(ALBUM_SHELF, RECENT, PLAYLISTS, FOLLOWED_ARTISTS)
+
+        fun ordered(modules: List<LibraryModule>): List<LibraryModule> =
+            modules.distinct() + entries.filterNot { it in modules }
+
+        fun decodeKeys(saved: String?): List<LibraryModule> = saved.orEmpty().split(',')
+            .mapNotNull { key -> entries.firstOrNull { it.key == key } }.distinct()
+
+        fun decodeOrder(saved: String?): List<LibraryModule> = ordered(decodeKeys(saved))
     }
 }
 
@@ -155,6 +163,9 @@ data class MusicSettings(
     val autoResume: Boolean = false,
     val radioModeEnabled: Boolean = false,
     val libraryModules: List<LibraryModule> = LibraryModule.DEFAULTS,
+    val libraryModuleOrder: List<LibraryModule> = LibraryModule.entries.toList(),
+    val profileModuleOrder: List<ProfileModule> = ProfileModule.DEFAULTS,
+    val hiddenProfileModules: Set<ProfileModule> = emptySet(),
     val audioFade: Boolean = true,
 
     val nativePreviousSwitch: Boolean = false,

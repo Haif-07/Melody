@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
@@ -402,6 +403,12 @@ private fun FlyingArtwork(
                     val p = sheet.progress.coerceIn(0f, 1f)
                     val amount = ImmersiveCoverFeather * smoothstep(((p - 0.08f) / 0.24f).coerceIn(0f, 1f))
                     if (amount > 0.001f) {
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.08f * amount / ImmersiveCoverFeather),
+                            topLeft = Offset(f.left, f.top),
+                            size = Size(f.width, f.height),
+                            blendMode = BlendMode.SrcAtop,
+                        )
                         drawRect(
                             brush = immersiveFeatherBrush(
                                 amount,

@@ -29,7 +29,9 @@ internal object PlayerArtwork {
             }
         }.getOrNull() ?: return null
         val palette = withContext(Dispatchers.Default) {
-            runCatching { AlbumPaletteExtractor.paletteOf(bitmap.asAndroidBitmap()) }.getOrNull()
+            runCatching {
+                AlbumPaletteExtractor.paletteOf(bitmap.asAndroidBitmap(), includeImmersive = true)
+            }.getOrNull()
         }
         return (bitmap to palette).also { cache.put(url, it) }
     }

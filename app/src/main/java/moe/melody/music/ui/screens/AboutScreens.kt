@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
@@ -130,15 +131,13 @@ fun AboutAppScreen(onBack: () -> Unit, backdrop: LayerBackdrop) {
                         .size(88.dp)
                         .graphicsLayer {
                             val iconProgress = ((scrollProgress - 0.35f) / 0.15f).coerceIn(0f, 1f)
-                            clip = true
-                            shape = RoundedCornerShape(24.dp)
                             alpha = 1f - iconProgress
                             scaleX = 1f - iconProgress * 0.05f
                             scaleY = 1f - iconProgress * 0.05f
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    MelodyLogo(modifier = Modifier.size(82.dp))
+                    AboutLogoIcon(backdrop = auroraBackdrop, modifier = Modifier.size(82.dp))
                 }
                 AboutLogoTitle(
                     text = "Melody",
@@ -318,6 +317,28 @@ private fun rememberLogoBlend(): List<BlendColorEntry> {
             )
         }
     }
+}
+
+@Composable
+private fun AboutLogoIcon(backdrop: LayerBackdrop, modifier: Modifier = Modifier) {
+    val advanced = LocalAdvancedMaterialEnabled.current
+    val logoBlend = rememberLogoBlend()
+    MelodyLogo(
+        colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground),
+        modifier = modifier.then(
+            if (advanced) {
+                Modifier.textureBlur(
+                    backdrop = backdrop,
+                    shape = RoundedCornerShape(24.dp),
+                    blurRadius = 150f,
+                    colors = BlurDefaults.blurColors(blendColors = logoBlend),
+                    contentBlendMode = BlendMode.DstIn,
+                )
+            } else {
+                Modifier
+            },
+        ),
+    )
 }
 
 @Composable

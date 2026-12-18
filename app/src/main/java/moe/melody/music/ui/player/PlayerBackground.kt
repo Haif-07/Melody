@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,7 @@ internal fun PlayerBackground(
     coverBitmap: ImageBitmap?,
     palette: AlbumPalette?,
     advancedMaterial: Boolean,
+    immersiveCover: Boolean = false,
     playing: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -71,6 +73,8 @@ internal fun PlayerBackground(
                     modifier = Modifier.fillMaxSize(),
                     dark = flowDark,
                 )
+            } else if (immersiveCover) {
+                ImmersiveCoverBackground(palette = palette)
             } else {
                 CoverBlurLayer(
                     coverBitmap = coverBitmap,
@@ -82,6 +86,33 @@ internal fun PlayerBackground(
             }
         }
     }
+}
+
+@Composable
+private fun ImmersiveCoverBackground(palette: AlbumPalette?) {
+    val fade = tween<Color>(durationMillis = 300, easing = FastOutSlowInEasing)
+    val fallback = Color(0xFF172126)
+    val top by animateColorAsState(
+        targetValue = palette?.immersive?.top ?: fallback,
+        animationSpec = fade,
+        label = "immersiveBgTop",
+    )
+    val bottom by animateColorAsState(
+        targetValue = palette?.immersive?.bottom ?: fallback,
+        animationSpec = fade,
+        label = "immersiveBgBottom",
+    )
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(
+                0f to top,
+                0.24f to top,
+                0.42f to lerp(top, bottom, 0.5f),
+                0.60f to bottom,
+                1f to lerp(bottom, Color.Black, 0.12f),
+            ),
+        ),
+    )
 }
 
 @Composable

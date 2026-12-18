@@ -58,6 +58,7 @@ import moe.melody.music.music.CoverSize
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.NetCover
 import moe.melody.music.music.Playlist
+import moe.melody.music.music.PlaylistCardOrder
 import moe.melody.music.music.Song
 import moe.melody.music.music.StreamApi
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -87,7 +88,7 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
-// Display-only entry; favorites continue to use their existing storage and screen.
+// Favorites share card ordering while keeping their existing storage and screen.
 internal const val FavoritesPlaylistId = MusicLibrary.FAVORITES_PLAYLIST_ID
 internal fun favoritesPlaylist(songs: List<Song>, cover: String = "") = Playlist(
     id = FavoritesPlaylistId, name = "最爱歌曲", songs = songs, cover = cover, createdAt = 0L,
@@ -108,13 +109,17 @@ fun PlaylistScreen(
     val playlists by MusicLibrary.playlists.collectAsState()
     val favorites by MusicLibrary.favorites.collectAsState()
     val favoritesCover by MusicLibrary.favoritesCover.collectAsState()
+    val playlistCardOrder by MusicLibrary.playlistCardOrder.collectAsState()
     val favoritePlaylist = remember(favorites, favoritesCover) { favoritesPlaylist(favorites, favoritesCover) }
+    val allPlaylists = remember(playlists, favoritePlaylist, playlistCardOrder) {
+        PlaylistCardOrder.arrange(playlists, favoritePlaylist, playlistCardOrder)
+    }
     val scheme = MiuixTheme.colorScheme
     val playlistCols = playlistColumns()
     val haptic = LocalHapticFeedback.current
     val pickCover = rememberPlaylistCoverPick()
 
-    val contentFade = rememberContentFade(playlists)
+    val contentFade = rememberContentFade(allPlaylists)
     val shownPlaylists = contentFade.shown
 
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -132,10 +137,11 @@ fun PlaylistScreen(
     }
     BackHandler(enabled = multiSelect) { exitEdit() }
 
-    LaunchedEffect(selectedIds, playlists, editing) {
+    LaunchedEffect(selectedIds, allPlaylists, editing) {
         if (!editing) return@LaunchedEffect
-        val picked = playlists.filter { it.id in selectedIds }
-        val allSelected = playlists.isNotEmpty() && picked.size == playlists.size
+        val picked = allPlaylists.filter { it.id in selectedIds }
+        val deletable = picked.filterNot { it.id == FavoritesPlaylistId }
+        val allSelected = picked.size == allPlaylists.size
         onSelectionChange(
             SelectionBarState(
                 count = picked.size,
@@ -151,21 +157,21 @@ fun PlaylistScreen(
                     SelectionAction(
                         label = "重命名",
                         icon = MiuixIcons.Symbol.Rename.toImageVector(),
-                        enabled = picked.size == 1,
+                        enabled = picked.size == 1 && picked.single().id != FavoritesPlaylistId,
                     ) {
-                        picked.singleOrNull()?.let { onRename(it) }
+                        picked.singleOrNull()?.takeUnless { it.id == FavoritesPlaylistId }?.let { onRename(it) }
                         exitEdit()
                     },
                     SelectionAction(
                         label = "删除",
                         icon = MiuixIcons.Symbol.Delete.toImageVector(),
                         tint = scheme.error,
-                        enabled = picked.isNotEmpty(),
+                        enabled = deletable.isNotEmpty(),
                     ) {
-                        val removed = picked.map { it.id }.toSet()
-                        val anchor = playlists.indexOfFirst { it.id in removed }
+                        val removed = deletable.map { it.id }.toSet()
+                        val anchor = allPlaylists.indexOfFirst { it.id in removed }
                         deleteAnchor = if (anchor >= 0) anchor else 0
-                        onBatchDelete(picked)
+                        if (deletable.isNotEmpty()) onBatchDelete(deletable)
                         exitEdit()
 
                         motionScope.launch {
@@ -179,7 +185,7 @@ fun PlaylistScreen(
                     icon = MiuixIcons.Symbol.SelectAll.toTopBarVector(),
                     tint = if (allSelected) scheme.primary else Color.Unspecified,
                 ) {
-                    selectedIds = if (allSelected) emptySet() else playlists.map { it.id }.toSet()
+                    selectedIds = if (allSelected) emptySet() else allPlaylists.map { it.id }.toSet()
                 },
                 onExit = { exitEdit() },
             )
@@ -203,9 +209,8 @@ fun PlaylistScreen(
         scrollThreshold = ReorderScrollThreshold,
     ) { from, to ->
         val base = dragOrder ?: shownPlaylists
-        // The fixed favorites card occupies the first grid slot and cannot move.
-        val fromIndex = from.index - 1
-        val toIndex = to.index - 1
+        val fromIndex = from.index
+        val toIndex = to.index
         if (fromIndex in base.indices && toIndex in base.indices && fromIndex != toIndex) {
             val next = base.toMutableList()
             next.add(toIndex, next.removeAt(fromIndex))
@@ -236,15 +241,6 @@ fun PlaylistScreen(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = FavoritesPlaylistId) {
-            PlaylistCard(
-                playlist = favoritePlaylist,
-                selected = false,
-                selectionMode = false,
-                onClick = { if (!multiSelect) onOpenFavorites() },
-                onLongPress = null,
-            )
-        }
         itemsIndexed(displayPlaylists, key = { _, p -> p.id }) { index, playlist ->
             ReorderableItem(
                 state = reorderState,
@@ -284,7 +280,7 @@ fun PlaylistScreen(
                                 selectedIds + playlist.id
                             }
                         } else {
-                            onOpen(playlist)
+                            if (playlist.id == FavoritesPlaylistId) onOpenFavorites() else onOpen(playlist)
                         }
                     },
                     onLongPress = if (multiSelect) null else {

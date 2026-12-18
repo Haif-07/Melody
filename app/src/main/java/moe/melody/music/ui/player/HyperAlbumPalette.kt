@@ -2,6 +2,7 @@ package moe.melody.music.ui.player
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -15,15 +16,25 @@ data class AlbumPalette(
     val bottom: androidx.compose.ui.graphics.Color,
     val accent: androidx.compose.ui.graphics.Color,
     val flow: List<androidx.compose.ui.graphics.Color> = emptyList(),
+    val immersive: ImmersiveCoverPalette? = null,
 )
 
 object AlbumPaletteExtractor {
-    fun paletteOf(bitmap: Bitmap, excludeNearWhite: Boolean = false): AlbumPalette? {
+    fun paletteOf(
+        bitmap: Bitmap,
+        excludeNearWhite: Boolean = false,
+        includeImmersive: Boolean = false,
+    ): AlbumPalette? {
         val width = bitmap.width
         val height = bitmap.height
         if (width <= 0 || height <= 0) return null
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val immersive = if (includeImmersive) {
+            ImmersiveCoverPaletteExtractor.fromPixels(pixels, width, height)
+        } else {
+            null
+        }
 
         val buckets = HashMap<Int, LongArray>(256)
         val step = max(1, pixels.size / 4096)
@@ -49,13 +60,19 @@ object AlbumPaletteExtractor {
             slot[2] += g.toLong()
             slot[3] += b.toLong()
         }
-        if (buckets.isEmpty()) return null
+        if (buckets.isEmpty()) {
+            return immersive?.let {
+                buildPalette(it.top.toArgb(), it.bottom.toArgb(), emptyList()).copy(immersive = it)
+            }
+        }
 
         val dominantArgb = bestColor(buckets, emptyList())
         val secondaryArgb = bestColor(buckets, listOf(dominantArgb))
         val thirdArgb = bestColor(buckets, listOf(dominantArgb, secondaryArgb))
         val fourthArgb = bestColor(buckets, listOf(dominantArgb, secondaryArgb, thirdArgb))
-        return buildPalette(dominantArgb, secondaryArgb, listOf(thirdArgb, fourthArgb))
+        return buildPalette(dominantArgb, secondaryArgb, listOf(thirdArgb, fourthArgb)).copy(
+            immersive = immersive,
+        )
     }
 
     private fun bestColor(buckets: HashMap<Int, LongArray>, exclude: List<Int>): Int {

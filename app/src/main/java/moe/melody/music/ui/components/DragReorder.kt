@@ -43,6 +43,7 @@ data class ReorderGeom(
 class DragReorderState internal constructor(
     private val scope: CoroutineScope,
     private val onCommit: (Int, Int) -> Unit,
+    val verticalOnly: Boolean = false,
 ) {
     var draggingIndex by mutableIntStateOf(-1)
         private set
@@ -115,7 +116,7 @@ class DragReorderState internal constructor(
 
     fun drag(delta: Offset) {
         if (!isDragging || settling) return
-        pointer += delta
+        pointer += if (verticalOnly) Offset(0f, delta.y) else delta
         refresh()
     }
 
@@ -130,13 +131,13 @@ class DragReorderState internal constructor(
 
         val origin = geoms.firstOrNull { it.index == draggingIndex }
         if (origin != null) {
-            dragOffset = Offset(pointer.x - origin.centerX, pointer.y - origin.centerY)
+            dragOffset = Offset(if (verticalOnly) 0f else pointer.x - origin.centerX, pointer.y - origin.centerY)
         }
 
         var best = draggingIndex
         var bestDist = Float.MAX_VALUE
         for (g in geoms) {
-            val dx = if (g.width > 0f) pointer.x - g.centerX else 0f
+            val dx = if (!verticalOnly && g.width > 0f) pointer.x - g.centerX else 0f
             val dy = pointer.y - g.centerY
             val dist = dx * dx + dy * dy
             if (dist < bestDist) {
@@ -159,7 +160,7 @@ class DragReorderState internal constructor(
         val targetX: Float
         val targetY: Float
         if (origin != null && dest != null) {
-            targetX = dest.centerX - origin.centerX
+            targetX = if (verticalOnly) 0f else dest.centerX - origin.centerX
             targetY = dest.centerY - origin.centerY
         } else {
             targetX = 0f
@@ -213,15 +214,17 @@ class DragReorderState internal constructor(
         }
         val cur = geoms.firstOrNull { it.index == index } ?: return Offset.Zero
         val dest = geoms.firstOrNull { it.index == destIndex } ?: return Offset.Zero
-        return Offset(dest.left - cur.left, dest.top - cur.top)
+        return Offset(if (verticalOnly) 0f else dest.left - cur.left, dest.top - cur.top)
     }
 }
 
 @Composable
-fun rememberDragReorderState(onCommit: (Int, Int) -> Unit): DragReorderState {
+fun rememberDragReorderState(verticalOnly: Boolean = false, onCommit: (Int, Int) -> Unit): DragReorderState {
     val currentOnCommit by rememberUpdatedState(onCommit)
     val scope = rememberCoroutineScope()
-    return remember { DragReorderState(scope) { from, to -> currentOnCommit(from, to) } }
+    return remember(verticalOnly) {
+        DragReorderState(scope, { from, to -> currentOnCommit(from, to) }, verticalOnly)
+    }
 }
 
 private fun reorderSpring(): AnimationSpec<Float> = spring(
@@ -281,7 +284,7 @@ fun Modifier.dragReorderItem(
         .then(reportIndex)
         .zIndex(if (dragged) 1f else 0f)
         .graphicsLayer {
-            translationX = when {
+            translationX = if (state.verticalOnly) 0f else when {
                 dragged && state.settling -> state.settleX.value
                 dragged -> state.dragOffset.x
                 else -> shiftX
@@ -291,7 +294,7 @@ fun Modifier.dragReorderItem(
                 dragged -> state.dragOffset.y
                 else -> shiftY
             }
-            val s = 1f + 0.05f * lift
+            val s = if (state.verticalOnly) 1f else 1f + 0.05f * lift
             scaleX = s
             scaleY = s
             alpha = 1f

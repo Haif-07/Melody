@@ -23,15 +23,12 @@ import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +48,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -296,20 +294,34 @@ fun CheckUpdateScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        MelodyLogo(modifier = Modifier.size(44.dp).offset(y = 2.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Text(
-                            text = "Melody",
-                            fontSize = 36.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onBackground,
-                        )
-                    }
-                    Spacer(Modifier.height(28.dp))
-
+                    MelodyLogo(
+                        modifier = Modifier.size(82.dp),
+                        colorFilter = ColorFilter.tint(scheme.onBackground),
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = if (checking) "正在检查更新..." else "$versionName | 已经是最新版本",
+                        text = "Melody",
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onBackground,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "版本 $versionName",
+                        fontSize = 14.sp,
+                        color = scheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = when {
+                            checking -> "正在检查更新…"
+                            result is UpdateCheckResult.Failed -> "检查失败，请重试"
+                            result is UpdateCheckResult.UpToDate -> "已经是最新版本"
+                            result is UpdateCheckResult.Available -> "发现新版本"
+                            else -> "点击下方检查更新"
+                        },
                         fontSize = 14.sp,
                         color = scheme.onSurfaceVariantSummary,
                         textAlign = TextAlign.Center,
@@ -473,23 +485,26 @@ private fun UpdateCard(info: UpdateInfo) {
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val iconModifier = Modifier
-                        .size(112.dp)
-                        .offset(x = -14.dp)
-                    MelodyLogo(modifier = iconModifier)
-                    Spacer(Modifier.height(20.dp))
+                    MelodyLogo(
+                        modifier = Modifier.size(82.dp)
+                            .then(cardMask(RoundedCornerShape(24.dp), logoBlend)),
+                        colorFilter = ColorFilter.tint(cardText),
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Melody ${info.version}",
-                        fontSize = 20.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = cardText,
+                        textAlign = TextAlign.Center,
 
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(cardMask(RoundedCornerShape(16.dp), logoBlend)),
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
                     val releaseType = if (info.isPrerelease) "测试版" else "正式版"
                     val sizeText = if (info.apkSizeBytes > 0L) {
                         "$releaseType | %.1f MB".format(info.apkSizeBytes / (1024f * 1024f))
@@ -500,6 +515,7 @@ private fun UpdateCard(info: UpdateInfo) {
                         text = sizeText,
                         fontSize = 14.sp,
                         color = cardText.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center,
                     )
 
                     Box(

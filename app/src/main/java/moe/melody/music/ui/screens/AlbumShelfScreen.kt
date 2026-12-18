@@ -1,41 +1,207 @@
 package moe.melody.music.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import moe.melody.music.music.MusicLibrary
+import moe.melody.music.music.PlaybackController
 import moe.melody.music.music.SavedAlbum
+import moe.melody.music.music.Song
+import moe.melody.music.music.StreamApi
 import moe.melody.music.ui.components.EmptyState
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import moe.melody.music.ui.components.LocalSystemBarsHidden
+import moe.melody.music.ui.components.formatTime
+import moe.melody.music.ui.components.trackRowPressFeedback
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.MyServices
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-fun AlbumShelfScreen(onBack: () -> Unit, onOpenAlbum: (SavedAlbum) -> Unit, backdrop: LayerBackdrop) {
+fun AlbumShelfScreen(
+    expandedKey: String?,
+    onExpandedChange: (String?) -> Unit,
+    onPlay: (List<Song>, Int) -> Unit,
+) {
     val savedAlbums by MusicLibrary.savedAlbums.collectAsState()
     val albums = remember(savedAlbums) { savedAlbums.asReversed() }
-    val bottomInset = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 8.dp
-    DetailPage(title = "专辑架", subtitle = "${albums.size} 张收藏专辑", onBack = onBack,
-        backdrop = backdrop, compactTitle = true, header = {}, body = { topInset, _ ->
-            BoxWithConstraints(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset),
-                contentAlignment = Alignment.Center) {
-                if (albums.isEmpty()) EmptyState(icon = MiuixIcons.Symbol.MyServices.toImageVector(),
+    val expandedAlbum = albums.firstOrNull { it.key == expandedKey }
+    var retainedAlbum by remember { mutableStateOf(expandedAlbum) }
+    LaunchedEffect(expandedAlbum) {
+        if (expandedAlbum != null) retainedAlbum = expandedAlbum
+        else if (expandedKey != null) onExpandedChange(null)
+    }
+    CompositionLocalProvider(LocalSystemBarsHidden provides true) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (albums.isEmpty()) {
+                EmptyState(icon = MiuixIcons.Symbol.MyServices.toImageVector(),
                     text = "收藏专辑后，就能在这里横屏浏览", modifier = Modifier.fillMaxSize())
-                else LibraryAlbumShelf(albums = albums, onOpen = onOpenAlbum, contentStartInset = 0.dp,
+            } else {
+                LibraryAlbumShelf(
+                    albums = albums,
+                    onOpen = { album -> onExpandedChange(album.key.takeUnless { it == expandedKey }) },
+                    contentStartInset = 0.dp,
                     contentEndInset = 0.dp,
-                    coverWidthFraction = 0.30f,
-                    maxCoverSize = ((maxHeight - 88.dp) / (1.225f * 0.94f)).coerceIn(64.dp, 320.dp))
+                    coverWidthFraction = 0.42f,
+                    maxCoverSize = (maxHeight * 0.53f).coerceAtLeast(64.dp),
+                    immersive = true,
+                    expandedAlbumKey = expandedKey,
+                    modifier = Modifier.offset(y = 12.dp),
+                )
+                AnimatedVisibility(
+                    visible = expandedAlbum != null,
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.53f)
+                        .fillMaxHeight().padding(top = 16.dp, end = 24.dp, bottom = 16.dp),
+                    enter = fadeIn(tween(260)) + slideInHorizontally(tween(360)) { it / 8 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 8 },
+                ) {
+                    val album = expandedAlbum ?: retainedAlbum
+                    if (album != null) key(album.key) {
+                        AlbumShelfTracks(album, onPlay)
+                    }
+                }
             }
-        })
+        }
+    }
+}
+
+@Composable
+private fun AlbumShelfTracks(album: SavedAlbum, onPlay: (List<Song>, Int) -> Unit) {
+    var songs by remember { mutableStateOf(album.songs) }
+    var loading by remember { mutableStateOf(songs.isEmpty()) }
+    var failed by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(album.key, reload) {
+        if (songs.isNotEmpty()) return@LaunchedEffect
+        loading = true
+        failed = false
+        try {
+            val info = withTimeoutOrNull(20_000L) {
+                StreamApi.albumInfo(album.albumId, album.pluginId, album.albumMid, album.name, album.artist)
+            }
+            currentCoroutineContext().ensureActive()
+            if (info == null) failed = true
+            else {
+                songs = info.songs
+                if (songs.isNotEmpty()) MusicLibrary.updateSavedAlbum(album.copy(
+                    name = info.name.ifBlank { album.name }, artist = info.artist.ifBlank { album.artist },
+                    cover = info.cover.ifBlank { album.cover }, albumId = info.id.ifBlank { album.albumId },
+                    albumMid = info.mid.ifBlank { album.albumMid }, songs = songs,
+                    publishDate = info.publishDate.ifBlank { album.publishDate },
+                    description = info.description.ifBlank { album.description },
+                ))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+    if (loading || songs.isEmpty()) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Text(if (loading) "正在加载歌曲" else if (failed) "歌曲加载失败" else "暂无歌曲",
+                color = MiuixTheme.colorScheme.onSurfaceSecondary)
+            if (failed) TextButton("重试", onClick = { reload++ })
+        }
+    } else {
+        val playingId by remember {
+            PlaybackController.state.map { it.song?.id }.distinctUntilChanged()
+        }.collectAsState(initial = PlaybackController.state.value.song?.id)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+            itemsIndexed(songs, key = { index, song -> "${song.source}:${song.id}:$index" }) { index, song ->
+                AlbumShelfTrackRow(
+                    song = song, number = index + 1,
+                    current = playingId == song.id,
+                    onPlay = { onPlay(songs, index) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumShelfTrackRow(song: Song, number: Int, current: Boolean,
+                               onPlay: () -> Unit) {
+    val scheme = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        Modifier.fillMaxWidth().drawWithContent {
+            if (pressed) drawRect(scheme.onSurface.copy(alpha = 0.06f))
+            drawContent()
+            drawLine(scheme.onSurface.copy(alpha = 0.06f),
+                Offset(52.dp.toPx(), size.height), Offset(size.width - 12.dp.toPx(), size.height),
+                strokeWidth = 1.dp.toPx())
+        }.trackRowPressFeedback(interactionSource = interaction, onClick = onPlay, indication = null)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(number.toString().padStart(2, '0'), Modifier.width(26.dp),
+            color = if (current) scheme.primary else scheme.onSurfaceSecondary,
+            fontSize = 12.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End, maxLines = 1)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(song.name, color = if (current) scheme.primary else scheme.onSurface,
+                fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artistText, color = scheme.onSurfaceSecondary,
+                fontSize = 11.5.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(formatTime(song.durationMs), Modifier.width(38.dp),
+            color = scheme.onSurfaceSecondary, fontSize = 11.5.sp, lineHeight = 17.sp,
+            textAlign = TextAlign.End, maxLines = 1)
+    }
 }

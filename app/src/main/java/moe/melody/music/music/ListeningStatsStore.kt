@@ -30,6 +30,8 @@ data class ListeningStats(
 
 /** SQLite work stays off the player thread; checkpoints are batched every 15 seconds. */
 object ListeningStatsStore {
+    const val MAX_RANKED_SONGS = 10
+    const val MAX_RANKED_ARTISTS = 5
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val tracker = ListeningTracker()
     private val pending = mutableMapOf<Pair<String, String>, Pending>()
@@ -130,14 +132,14 @@ object ListeningStatsStore {
         }
         val listeningDays = db.rawQuery("SELECT COUNT(*) FROM days WHERE duration_ms > 0", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
         val tracks = mutableListOf<ListeningTrack>()
-        db.rawQuery("SELECT song, duration_ms, plays FROM tracks WHERE plays > 0 ORDER BY duration_ms DESC LIMIT 5", null).use {
+        db.rawQuery("SELECT song, duration_ms, plays FROM tracks WHERE plays > 0 ORDER BY plays DESC, duration_ms DESC, track_key ASC LIMIT $MAX_RANKED_SONGS", null).use {
             while (it.moveToNext()) {
                 val song = runCatching { songFromJson(JSONObject(it.getString(0))) }.getOrNull() ?: continue
                 tracks += ListeningTrack(song, it.getLong(1), it.getLong(2))
             }
         }
         val artists = mutableListOf<ListeningArtist>()
-        db.rawQuery("SELECT name, duration_ms FROM artists ORDER BY duration_ms DESC LIMIT 5", null).use {
+        db.rawQuery("SELECT name, duration_ms FROM artists ORDER BY duration_ms DESC, name ASC LIMIT $MAX_RANKED_ARTISTS", null).use {
             while (it.moveToNext()) artists += ListeningArtist(it.getString(0), it.getLong(1))
         }
         _stats.value = ListeningStats(duration, plays, unique, listeningDays, days.values.toList(), tracks, artists)

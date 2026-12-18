@@ -19,7 +19,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +28,6 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,7 +79,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -154,11 +151,8 @@ import moe.melody.music.ui.utils.isAppDarkTheme
 import moe.melody.music.ui.utils.isCompactWindow
 import moe.melody.music.ui.utils.rememberImmersiveCoverAllowed
 import moe.melody.music.ui.utils.rememberWindowSizeDp
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToLong
-import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -261,8 +255,8 @@ fun HyperPlayerPageContent(
     val lightSystemBars = flowMode && !flowDark
     DisposableEffect(lightSystemBars) {
         val activity = context as? Activity
-        if (lightSystemBars) activity?.applyThemeAwareSystemBars(false)
-        onDispose { if (lightSystemBars) activity?.applyThemeAwareSystemBars() }
+        activity?.applyThemeAwareSystemBars(!lightSystemBars)
+        onDispose { activity?.applyThemeAwareSystemBars() }
     }
 
     val circular = settings.coverCircular
@@ -487,6 +481,7 @@ fun HyperPlayerPageContent(
             coverBitmap = artwork.first,
             palette = artwork.second,
             advancedMaterial = advancedMaterial,
+            immersiveCover = immersiveCoverAllowed && settings.immersiveCover && !isLandscape && !isTablet,
             playing = ambientAnimate,
         )
 
@@ -550,7 +545,6 @@ fun HyperPlayerPageContent(
                 settings = settings,
                 circular = circular,
                 pageCorner = pageCorner,
-                palette = artwork.second,
                 coverBitmap = artwork.first,
                 lyrics = shownLyrics,
                 lyricIndex = shownIndex,
@@ -834,7 +828,6 @@ private fun ImmersivePortraitPlayerUi(
     settings: MusicSettings,
     circular: Boolean,
     pageCorner: Dp,
-    palette: AlbumPalette?,
     coverBitmap: ImageBitmap?,
     lyrics: List<LyricLine>,
     lyricIndex: Int,
@@ -856,19 +849,6 @@ private fun ImmersivePortraitPlayerUi(
     onToggleImmersive: () -> Unit,
     onOpenLyricsSettings: () -> Unit,
 ) {
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 640,
-            delayMillis = 90,
-            easing = FastOutSlowInEasing,
-        ),
-        label = "immersiveCoverGlowAlpha",
-    )
-
     val inlineLyricActions = !radioMode
 
     var lyricProgress by remember {
@@ -1064,20 +1044,6 @@ private fun ImmersivePortraitPlayerUi(
                 .fillMaxSize()
                 .then(swipe),
         ) {
-            val trackSwitching = rememberTrackSwitchFreeze(track)
-            val glowAnimate by remember {
-                derivedStateOf {
-                    state.isPlaying && !state.sheet.isTransitionActive && !trackSwitching
-                }
-            }
-            ImmersiveCoverGlow(
-                palette = palette,
-                playing = glowAnimate,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = glowAlpha },
-            )
-
             ImmersiveCoverBleed(
                 bitmap = coverBitmap,
                 bounds = {
@@ -1214,6 +1180,10 @@ private fun ImmersivePortraitPlayerUi(
                     .drawWithContent {
                         drawContent()
 
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.08f * (1f - lyricsFadeOf())),
+                            blendMode = BlendMode.SrcAtop,
+                        )
                         val feather = ImmersiveCoverFeather * (1f - lyricsFadeOf())
                         if (feather > 0.001f) {
                             drawRect(
@@ -1309,74 +1279,6 @@ private fun ImmersiveLyricsHeader(
         }
     }
 }
-
-@Composable
-private fun ImmersiveCoverGlow(
-    palette: AlbumPalette?,
-    playing: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val accent = palette?.accent ?: MiuixTheme.colorScheme.primary
-    val base = palette?.middle ?: Color(0xFF6E6E73)
-
-    val playingState = rememberUpdatedState(playing)
-    var phase by remember { mutableFloatStateOf(0.9f) }
-    LaunchedEffect(Unit) {
-        var last = withFrameNanos { it }
-        while (true) {
-            val now = withFrameNanos { it }
-            val delta = (now - last) / 1_000_000_000f
-            last = now
-            if (playingState.value) {
-                phase += delta * (2f * PI.toFloat() / GlowCycleSeconds)
-            }
-        }
-    }
-
-    Canvas(modifier = modifier.clipToBounds()) {
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to base.copy(alpha = 0.50f),
-                0.34f to base.copy(alpha = 0.34f),
-                0.62f to base.copy(alpha = 0.14f),
-                0.88f to Color.Transparent,
-                1f to Color.Transparent,
-            ),
-        )
-        val w = size.width
-        val h = size.height
-        val firstRadius = w * 0.72f
-        val firstCenter = Offset(
-            x = w * (0.50f + 0.34f * sin(phase)),
-            y = h * (0.13f + 0.07f * cos(phase * 0.7f + 1.1f)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(accent.copy(alpha = 0.22f), Color.Transparent),
-                center = firstCenter,
-                radius = firstRadius,
-            ),
-            radius = firstRadius,
-            center = firstCenter,
-        )
-        val secondRadius = w * 0.60f
-        val secondCenter = Offset(
-            x = w * (0.55f + 0.29f * sin(phase * 1.3f + 0.6f)),
-            y = h * (0.15f + 0.03f * cos(phase * 1.1f + 2.3f)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(base.copy(alpha = 0.18f), Color.Transparent),
-                center = secondCenter,
-                radius = secondRadius,
-            ),
-            radius = secondRadius,
-            center = secondCenter,
-        )
-    }
-}
-
-private const val GlowCycleSeconds = 22f
 
 @Composable
 private fun PortraitPlayerUi(

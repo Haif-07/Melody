@@ -6,13 +6,49 @@ Melody 是一款基于 Kotlin、Jetpack Compose、Compose Miuix 和 AndroidX Med
 
 ![Android](https://img.shields.io/badge/Android-13%2B-3DDC84?logo=android) ![Kotlin](https://img.shields.io/badge/Kotlin-purple?logo=kotlin) ![License](https://img.shields.io/badge/License-AGPL--3.0-blue)
 
+## 界面预览
+
+以下为 Melody 2.6.9 的真机截图。
+
+### 首页与曲库
+
+<table>
+  <tr>
+    <th>首页 · 猜你想听</th>
+    <th>曲库 · 专辑架</th>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/home.jpg" width="360" alt="Melody 首页，展示猜你想听推荐卡片与悬浮播放栏"></td>
+    <td><img src="assets/screenshots/library.jpg" width="360" alt="Melody 曲库，展示立体专辑架、封面倒影与最近播放"></td>
+  </tr>
+</table>
+
+### 横屏专辑架
+
+<img src="assets/screenshots/album-shelf.jpg" width="900" alt="Melody 横屏专辑架，展示立体封面、唱片侧面与倒影">
+
+### 专辑曲目
+
+<img src="assets/screenshots/album-details.jpg" width="900" alt="Melody 横屏专辑展开页，左侧展示专辑封面与当前歌曲，右侧展示曲目列表">
+
+### 播放与听歌统计
+
+<table>
+  <tr>
+    <th>沉浸播放</th>
+    <th>个人 · 听歌统计</th>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/player.jpg" width="360" alt="Melody 沉浸播放页，封面边缘色彩延伸到背景与播放控制区"></td>
+    <td><img src="assets/screenshots/profile.jpg" width="360" alt="Melody 个人页，展示累计听歌时长、播放次数与最近七天统计"></td>
+  </tr>
+</table>
+
 ## 项目来源
 
 本项目 fork 自 [misaka10902/Megurine](https://github.com/misaka10902/Megurine)（原项目名称：寻音）。感谢原作者及上游贡献者提供的播放器基础、音源接入、歌词功能和界面实现。
 
 Melody 在上游基础上独立维护，已对界面样式、导航、曲库与音源管理等进行调整。本仓库的界面和后续规划以 Melody 为准，问题反馈与更新请使用本仓库渠道。
-
-为避免展示与当前版本不符的界面，已移除上游旧版截图；后续会补充 Melody 的实际界面截图。
 
 - 当前仓库：[Haif-07/Melody](https://github.com/Haif-07/Melody)
 - 上游仓库：[misaka10902/Megurine](https://github.com/misaka10902/Megurine)
@@ -37,21 +73,22 @@ Melody 在上游基础上独立维护，已对界面样式、导航、曲库与�
 
 - 本地音乐扫描、WebDAV 云端歌曲播放与离线缓存。
 - 歌单管理、收藏歌手、保存专辑与曲库展示自定义。
-- 专辑架右侧支持进入横屏展示，放大封面与倒影；返回后恢复原来的屏幕方向，兼容锁定旋转的设备。
+- 曲库和个人页支持拖动调整模块顺序、隐藏模块；歌单卡片顺序会保存，最爱歌曲保留独立身份。
+- 专辑架右侧支持进入横屏全屏展示，放大立体封面、唱片侧面与倒影；点击封面可展开曲目列表并播放，返回后恢复原来的屏幕方向，兼容锁定旋转的设备。
 - 本地数据导出与恢复、WebDAV 云端备份。
 - 缓存管理与隐藏歌曲、文件夹管理。
 
 ### 播放与界面
 
 - 深浅色主题、动态取色、壁纸与高级材质设置。
-- 沉浸封面、多种播放背景与歌词排版设置。
+- 沉浸封面、多种播放背景与歌词排版设置；沉浸背景沿封面实际上下边缘取色，保留浅色与深色封面的明暗特点。
 - 手机与大屏布局、底部导航与侧边导航。
-- 个人页展示实际听歌时长、播放次数、最近七天趋势及常听歌曲与艺人；设置入口位于个人页右上角。
+- 个人页展示实际听歌时长、播放次数、最近七天趋势及常听歌曲与艺人；歌曲榜展示播放次数前 10 首，艺人榜展示听歌时长前 5 位，设置入口位于个人页右上角。
 - 后台播放、系统媒体控制、均衡器与播放设备切换。
 - 部分小米澎湃 OS 系统能力适配。
 - 跳转至外部播放器、歌词工具与音频标签工具。
 
-听歌统计从 2.6.0 开始在本机记录，不推算此前的听歌时长。暂停和缓冲不计入时长，实际播放满 5 秒记为一次播放。
+听歌统计从 2.6.0 开始在本机记录，不推算此前的听歌时长。暂停和缓冲不计入时长，实际播放满 30 秒记为一次播放。
 
 部分系统能力依赖设备和系统版本，不同设备上的体验可能有所差异。
 
@@ -64,7 +101,9 @@ Melody 在上游基础上独立维护，已对界面样式、导航、曲库与�
 
 ## 下载与构建
 
-下载入口：[Melody Releases](https://github.com/Haif-07/Melody/releases)。若尚无可用的发行版本，可自行构建。
+下载入口：[最新正式版](https://github.com/Haif-07/Melody/releases/latest) · [全部发行版本](https://github.com/Haif-07/Melody/releases)。
+
+当前正式版为 **2.6.9（80）**，提供签名的 `arm64-v8a` APK；同一应用签名下可覆盖安装并保留数据。
 
 构建需要 JDK 21 与 Android SDK；SDK 版本及依赖以仓库内 Gradle 配置为准。在 Android Studio 中打开项目，并配置本机 SDK 路径。
 
@@ -101,7 +140,7 @@ Release 签名使用本地 `signing/release.properties`，配置项为 `storeFil
 
 ## 后续完善方向
 
-- 补充当前版本的手机、大屏、播放页与深浅色界面截图。
+- 补充深色主题、更多大屏布局与歌词界面截图。
 - 完善首次使用引导，说明音源导入、权限和 WebDAV 配置。
 - 补充音源兼容性说明与便于反馈的诊断信息。
 - 增加播放、音源切换、备份恢复等关键流程的验证。

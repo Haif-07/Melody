@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,10 +21,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import moe.melody.music.ui.components.MelodyLogo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +49,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.TileMode
@@ -58,6 +60,8 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import moe.melody.music.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -355,7 +359,23 @@ private fun OobeWelcomeScreen(
                     .blur(12.dp * (1f - mark.value), BlurredEdgeTreatment.Unbounded),
                 contentAlignment = Alignment.Center,
             ) {
-                MelodyLogo(modifier = Modifier.size(OobeMarkSize))
+                Image(
+                    painter = painterResource(R.drawable.melody_logo),
+                    contentDescription = null,
+                    colorFilter = if (capture == null) ColorFilter.tint(scheme.onBackground) else null,
+                    modifier = Modifier.requiredSize(OobeMarkSize).then(
+                        capture?.let {
+                            Modifier.textureBlur(
+                                backdrop = it,
+                                shape = RoundedCornerShape(24.dp),
+                                blurRadius = 200f,
+                                noiseCoefficient = BlurDefaults.NoiseCoefficient,
+                                colors = BlurDefaults.blurColors(blendColors = titleBlend),
+                                contentBlendMode = BlendMode.DstIn,
+                            )
+                        } ?: Modifier,
+                    ),
+                )
             }
             Box(Modifier.weight(40f).fillMaxWidth()) {
                 Text(

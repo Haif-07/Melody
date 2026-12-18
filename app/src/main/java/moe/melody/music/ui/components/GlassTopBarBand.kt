@@ -182,7 +182,8 @@ fun GlassTopBarBandHost(
     bar: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
-    val topInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.captionBar)
+    val topInsets = if (LocalSystemBarsHidden.current) WindowInsets.captionBar
+        else WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.captionBar)
     val overhangPx = with(density) { GlassTopBarBandDefaults.Overhang.roundToPx() }
     Layout(
         content = {

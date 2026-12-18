@@ -11,6 +11,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 val SectionSpacing = 20.dp
+val SectionTitleHorizontalPadding = 26.dp
+val SectionCardHorizontalPadding = 16.dp
 val SectionHeadingTopPadding = 4.dp
 val SectionHeadingBottomPadding = 12.dp
 
