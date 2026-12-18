@@ -144,6 +144,7 @@ import moe.melody.music.music.SavedAlbum
 import moe.melody.music.music.WallpaperBackground
 import moe.melody.music.music.WallpaperManager
 import moe.melody.music.music.CoverLoader
+import moe.melody.music.music.CoverSize
 import moe.melody.music.music.LocalLibrary
 import moe.melody.music.music.fixedWallpaperRegion
 import moe.melody.music.music.LocalSongs
@@ -1644,6 +1645,17 @@ fun MelodyApp() {
                                 ExploreScreen(
                                     onPlaySongs = { list, index ->
                                         playList(list, index, hapticFeedback = false)
+                                    },
+                                    onOpenAlbum = { song ->
+                                        val entry = StreamApi.entrySong(song)
+                                        pushRoute(MusicRoute.Album(
+                                            name = entry.albumText,
+                                            artist = entry.artists.firstOrNull().orEmpty(),
+                                            albumId = entry.albumId,
+                                            pluginId = StreamApi.entryPluginId(song),
+                                            albumMid = entry.albumMid,
+                                            initialCover = StreamApi.coverUrl(song, CoverSize.MEDIUM.request),
+                                        ))
                                     },
                                     onMore = { song -> openMore(song, null, "删除歌曲") },
                                     onOpenPlaylist = { item ->

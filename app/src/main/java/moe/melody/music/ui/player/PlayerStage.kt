@@ -102,7 +102,6 @@ internal fun PlayerStage(
     lyricViewportFrameHeight: Dp = 0.dp,
     lyricViewportTopInset: Dp = 0.dp,
     lyricViewportBottomInset: Dp = 0.dp,
-    lyricViewportCenterOffset: Dp = 0.dp,
     lyricViewportImmersiveAlpha: State<Float>? = null,
     onPageProgress: (Float) -> Unit = {},
     coverFlipEnabled: Boolean = false,
@@ -157,7 +156,6 @@ internal fun PlayerStage(
             lyricViewportFrameHeight = lyricViewportFrameHeight,
             lyricViewportTopInset = lyricViewportTopInset,
             lyricViewportBottomInset = lyricViewportBottomInset,
-            lyricViewportCenterOffset = lyricViewportCenterOffset,
             lyricViewportImmersiveAlpha = lyricViewportImmersiveAlpha,
             onPageProgress = onPageProgress,
             coverFlipEnabled = coverFlipEnabled,
@@ -192,7 +190,6 @@ private fun SwipeSwitchStage(
     lyricViewportFrameHeight: Dp = 0.dp,
     lyricViewportTopInset: Dp = 0.dp,
     lyricViewportBottomInset: Dp = 0.dp,
-    lyricViewportCenterOffset: Dp = 0.dp,
     lyricViewportImmersiveAlpha: State<Float>? = null,
     onPageProgress: (Float) -> Unit,
     coverFlipEnabled: Boolean = false,
@@ -262,7 +259,6 @@ private fun SwipeSwitchStage(
                 bottomReserve = lyricBottomReserve,
                 viewportTopInset = lyricViewportTopInset,
                 viewportBottomInset = lyricViewportBottomInset,
-                viewportCenterOffset = lyricViewportCenterOffset,
                 viewportImmersiveAlpha = lyricViewportImmersiveAlpha,
                 onDismiss = null,
             )
@@ -425,7 +421,6 @@ internal fun PlayerLyricLayer(
     bottomReserve: Dp = 0.dp,
     viewportTopInset: Dp = 0.dp,
     viewportBottomInset: Dp = 0.dp,
-    viewportCenterOffset: Dp = 0.dp,
     viewportImmersiveAlpha: State<Float>? = null,
     onDismiss: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -468,7 +463,6 @@ internal fun PlayerLyricLayer(
                     bottomReserve = bottomReserve,
                     viewportTopInset = viewportTopInset,
                     viewportBottomInset = viewportBottomInset,
-                    viewportCenterOffset = viewportCenterOffset,
                     viewportImmersiveAlpha = viewportImmersiveAlpha,
                     onDismiss = onDismiss,
                 )
@@ -489,7 +483,8 @@ private fun CoverArt(
     onTap: (() -> Unit)?,
     onPickCover: (() -> Unit)? = null,
 ) {
-    val spin = circular && rememberSetting { it.coverRotate } && !rememberSetting { it.immersiveCover }
+    val spin = circular && rememberSetting { it.coverRotate } && !rememberSetting { it.immersiveCover } &&
+        !rememberSetting { it.playerBackground == "texture" }
     Box(
         modifier = Modifier
             .fillMaxSize()

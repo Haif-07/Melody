@@ -104,11 +104,12 @@ internal fun lyricRetentionIsMeasured(
     measuredHeightPx: Int,
     beforePaddingPx: Int,
     afterPaddingPx: Int,
+    afterPaddingExtraPx: Int = 0,
 ): Boolean {
     val expectedPadding = viewportHeightPx / 2 + reservePx
     return abs(measuredHeightPx - (viewportHeightPx + reservePx * 2)) <= 1 &&
         abs(beforePaddingPx - expectedPadding) <= 1 &&
-        abs(afterPaddingPx - expectedPadding) <= 1
+        abs(afterPaddingPx - expectedPadding - afterPaddingExtraPx) <= 1
 }
 
 internal fun lyricActualPlacementTranslation(

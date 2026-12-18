@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlurEffect
@@ -29,12 +30,14 @@ private val PlayerBackgroundFallback = Color(0xFF6E6E73)
 
 @Composable
 internal fun PlayerBackground(
-    flowMode: Boolean,
     flowDark: Boolean,
+    lyricsProgress: () -> Float,
+    lyricsEnabled: Boolean,
     coverBitmap: ImageBitmap?,
     palette: AlbumPalette?,
     advancedMaterial: Boolean,
     immersiveCover: Boolean = false,
+    textureMode: Boolean = false,
     playing: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -61,19 +64,17 @@ internal fun PlayerBackground(
             .fillMaxSize(),
     ) {
         Crossfade(
-            targetState = flowMode,
+            targetState = when {
+                textureMode -> "texture"
+                immersiveCover -> "immersive"
+                else -> "blur"
+            },
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "playerBgMode",
-        ) { flow ->
-            if (flow) {
-                DynamicFlowBackground(
-                    state = flowState,
-                    artwork = remember(coverBitmap) { coverBitmap?.asAndroidBitmap() },
-                    animate = playing,
-                    modifier = Modifier.fillMaxSize(),
-                    dark = flowDark,
-                )
-            } else if (immersiveCover) {
+        ) { mode ->
+            if (mode == "texture") {
+                ImmersiveTextureBackground(palette = palette)
+            } else if (mode == "immersive") {
                 ImmersiveCoverBackground(palette = palette)
             } else {
                 CoverBlurLayer(
@@ -83,6 +84,27 @@ internal fun PlayerBackground(
                     middleColor = middleColor,
                     bottomColor = bottomColor,
                 )
+            }
+        }
+        if (lyricsEnabled) {
+            val flowVisible by remember(lyricsProgress) {
+                derivedStateOf { lyricsProgress() > 0.001f }
+            }
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    alpha = lyricsProgress().coerceIn(0f, 1f)
+                },
+            ) {
+                DynamicFlowBackground(
+                    state = flowState,
+                    artwork = remember(coverBitmap) { coverBitmap?.asAndroidBitmap() },
+                    animate = playing && flowVisible,
+                    modifier = Modifier.fillMaxSize(),
+                    dark = flowDark,
+                )
+                if (!flowDark) {
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.50f)))
+                }
             }
         }
     }

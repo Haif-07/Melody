@@ -567,6 +567,9 @@ fun LyricsSettingsScreen(
                 SettingsSection(title = "排版") {
                     LyricsFontRows(dropEmptyTitle = "删除空白行")
                 }
+                SettingsSection(title = "歌词效果") {
+                    LyricsHighlightRows()
+                }
                 SettingsSection(title = "歌词翻译") {
                     LyricsTranslationRows(
                         translationTitle = "启用歌词翻译",
@@ -631,8 +634,9 @@ private fun PlayInterfaceThemeRows(
     val haptic = LocalHapticFeedback.current
     SwitchPreference(
         title = "沉浸封面",
-        summary = "仅在竖屏界面生效",
+        summary = if (settings.playerBackground == "texture") "沉浸质感已使用贴顶封面" else "仅在竖屏界面生效",
         checked = settings.immersiveCover,
+        enabled = settings.playerBackground != "texture",
         onCheckedChange = {
             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             MusicLibrary.setImmersiveCover(it)
@@ -660,11 +664,11 @@ private fun PlayInterfaceThemeRows(
                         },
                     ),
                     DropdownItem(
-                        text = "动态流光",
-                        selected = settings.playerBackground == "flow",
+                        text = "沉浸质感",
+                        selected = settings.playerBackground == "texture",
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            MusicLibrary.setPlayerBackground("flow")
+                            MusicLibrary.setPlayerBackground("texture")
                         },
                     ),
                 ),
@@ -672,47 +676,40 @@ private fun PlayInterfaceThemeRows(
         },
         backdrop = dropdownBackdrop,
     )
-    AnimatedVisibility(
-        visible = settings.playerBackground == "flow",
-        modifier = Modifier.fillMaxWidth(),
-        enter = fadeIn(tween(200)) + expandVertically(tween(240), expandFrom = Alignment.Top),
-        exit = fadeOut(tween(140)) + shrinkVertically(tween(200), shrinkTowards = Alignment.Top),
-    ) {
-        OverlayDropdownMenu(
-            title = "流光样式",
-            entry = remember(settings.flowStyle) {
-                DropdownEntry(
-                    items = listOf(
-                        DropdownItem(
-                            text = "跟随系统",
-                            selected = settings.flowStyle == "system",
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                MusicLibrary.setFlowStyle("system")
-                            },
-                        ),
-                        DropdownItem(
-                            text = "深色流光",
-                            selected = settings.flowStyle == "dark",
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                MusicLibrary.setFlowStyle("dark")
-                            },
-                        ),
-                        DropdownItem(
-                            text = "浅色流光",
-                            selected = settings.flowStyle == "light",
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                MusicLibrary.setFlowStyle("light")
-                            },
-                        ),
+    OverlayDropdownMenu(
+        title = "歌词流光样式",
+        entry = remember(settings.flowStyle) {
+            DropdownEntry(
+                items = listOf(
+                    DropdownItem(
+                        text = "跟随系统",
+                        selected = settings.flowStyle == "system",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            MusicLibrary.setFlowStyle("system")
+                        },
                     ),
-                )
-            },
-            backdrop = dropdownBackdrop,
-        )
-    }
+                    DropdownItem(
+                        text = "深色流光",
+                        selected = settings.flowStyle == "dark",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            MusicLibrary.setFlowStyle("dark")
+                        },
+                    ),
+                    DropdownItem(
+                        text = "浅色流光",
+                        selected = settings.flowStyle == "light",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            MusicLibrary.setFlowStyle("light")
+                        },
+                    ),
+                ),
+            )
+        },
+        backdrop = dropdownBackdrop,
+    )
     OverlayDropdownMenu(
         title = "封面形状",
         entry = remember(settings.coverCircular) {
@@ -749,7 +746,7 @@ private fun PlayInterfaceThemeRows(
         SwitchPreference(
             title = "封面旋转",
             checked = settings.coverRotate,
-            enabled = !settings.immersiveCover,
+            enabled = !settings.immersiveCover && settings.playerBackground != "texture",
             onCheckedChange = {
                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                 MusicLibrary.setCoverRotate(it)

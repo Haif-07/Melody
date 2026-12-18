@@ -81,6 +81,8 @@ fun HyperPlayerLayer(
     val settings by MusicLibrary.settings.collectAsState()
 
     val immersiveCoverAllowed = rememberImmersiveCoverAllowed()
+    val textureMode = settings.playerBackground == "texture"
+    val fullCover = (settings.immersiveCover || textureMode) && immersiveCoverAllowed
     val mounted by remember { derivedStateOf { sheet.isMounted } }
 
     val spin = coverSpinEnabled(settings)
@@ -130,11 +132,11 @@ fun HyperPlayerLayer(
 
         val glassVisible by remember { derivedStateOf { sheet.progress < PlayerSheetSpec.HandoffEnd } }
         val shadowVisible by remember { derivedStateOf { sheet.progress < 0.01f } }
-        val artworkAreaReady by remember(settings.immersiveCover) {
+        val artworkAreaReady by remember(fullCover) {
             derivedStateOf {
                 val lyricsPageCollapsing = sheet.isCollapsing &&
                     (sheet.pageArtworkAnchored ||
-                        (!settings.immersiveCover && sheet.pageOnLyricsPage))
+                        (!fullCover && sheet.pageOnLyricsPage))
 
                 !lyricsPageCollapsing &&
                     sheet.isTransitionActive &&
@@ -263,7 +265,8 @@ fun HyperPlayerLayer(
                         bitmap = artwork,
                         barCorner = barArtworkCornerPx,
 
-                        feather = settings.immersiveCover && immersiveCoverAllowed,
+                        feather = fullCover,
+                        textureMode = textureMode,
 
                         spin = spin,
                     )
@@ -314,6 +317,7 @@ private fun FlyingArtwork(
     barCorner: Float,
     feather: Boolean,
     spin: Boolean,
+    textureMode: Boolean = false,
 ) {
     val bar = sheet.barArtworkBounds
     if (bar.width <= 0f || bar.height <= 0f) return
@@ -403,17 +407,20 @@ private fun FlyingArtwork(
                     val p = sheet.progress.coerceIn(0f, 1f)
                     val amount = ImmersiveCoverFeather * smoothstep(((p - 0.08f) / 0.24f).coerceIn(0f, 1f))
                     if (amount > 0.001f) {
-                        drawRect(
-                            color = Color.Black.copy(alpha = 0.08f * amount / ImmersiveCoverFeather),
-                            topLeft = Offset(f.left, f.top),
-                            size = Size(f.width, f.height),
-                            blendMode = BlendMode.SrcAtop,
-                        )
+                        if (!textureMode) {
+                            drawRect(
+                                color = Color.Black.copy(alpha = 0.08f * amount / ImmersiveCoverFeather),
+                                topLeft = Offset(f.left, f.top),
+                                size = Size(f.width, f.height),
+                                blendMode = BlendMode.SrcAtop,
+                            )
+                        }
                         drawRect(
                             brush = immersiveFeatherBrush(
                                 amount,
                                 startY = f.top,
                                 endY = f.top + f.height,
+                                featherTop = !textureMode,
                             ),
                             topLeft = Offset(f.left, f.top),
                             size = Size(f.width, f.height),

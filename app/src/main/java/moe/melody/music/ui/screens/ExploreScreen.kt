@@ -208,6 +208,7 @@ private fun coveredRecommendations(songs: List<Song>): List<Song> = songs
 fun ExploreScreen(
     onPlaySongs: (List<Song>, Int) -> Unit,
     onMore: (Song) -> Unit,
+    onOpenAlbum: (Song) -> Unit,
     onOpenPlaylist: (StreamApi.TrendItem) -> Unit = {},
     onOpenRadio: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
@@ -645,10 +646,13 @@ fun ExploreScreen(
                                     },
                                     compact = compact,
                                     onMore = { performCardAction { onMore(song) } },
-                                    modifier = Modifier.zIndex(depthOrder),
-                                    onClick = { performCardAction {
+                                    onPlay = { performCardAction {
                                         val pages = recommendPages
                                         if (pages.songAt(index) != null) onPlaySongs(pages.songs, index)
+                                    } },
+                                    modifier = Modifier.zIndex(depthOrder),
+                                    onClick = { performCardAction {
+                                        onOpenAlbum(song)
                                     } },
                                 )
                             }
@@ -1202,12 +1206,24 @@ private fun RecommendCard(
     compact: Boolean,
     pageOffset: () -> Float,
     onMore: () -> Unit,
+    onPlay: () -> Unit,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val bounce = rememberChipBounce(interactionSource)
     val cardShape = rememberSquircleShape(28.dp)
+    val entry = remember(song) { StreamApi.entrySong(song) }
+    val albumDestination = remember(song, entry, coverUrl) {
+        MusicContainerDestination.Album(
+            name = entry.albumText,
+            artist = entry.artists.firstOrNull().orEmpty(),
+            albumId = entry.albumId,
+            pluginId = StreamApi.entryPluginId(song),
+            albumMid = entry.albumMid,
+            cover = coverUrl.orEmpty(),
+        )
+    }
     val foreground = if (background.luminance() > 0.179f) Color.Black else Color.White
     val secondary = foreground.copy(alpha = 0.66f)
     val highlightAlpha by animateFloatAsState(
@@ -1250,6 +1266,14 @@ private fun RecommendCard(
                 shape = cardShape
                 clip = false
             }
+            .musicContainerSource(
+                destination = albumDestination,
+                sourceKey = "recommend:${song.source}:${song.id}",
+                cornerRadius = 28.dp,
+                containerColor = background,
+                shape = cardShape,
+                previewCover = coverUrl,
+            )
             .border(1.dp, RecommendCardOutline, cardShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1317,7 +1341,7 @@ private fun RecommendCard(
                         color = Color.White.copy(alpha = 0.94f),
                         contentColor = Color(0xFF181819),
                     ),
-                    onClick = onClick,
+                    onClick = onPlay,
                 ) {
                     Row(
                         Modifier.fillMaxSize(),

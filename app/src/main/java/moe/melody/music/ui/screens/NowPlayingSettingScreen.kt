@@ -128,6 +128,21 @@ internal fun LyricsFontRows(dropEmptyTitle: String = "删除歌词中的空白�
 }
 
 @Composable
+internal fun LyricsHighlightRows() {
+    val haptic = LocalHapticFeedback.current
+    val settings by MusicLibrary.settings.collectAsState()
+    SwitchPreference(
+        title = "普通歌词估算点亮",
+        summary = "按整句时间估算逐字点亮，仅用于没有逐字时间的歌词",
+        checked = settings.estimatePlainLyricHighlight,
+        onCheckedChange = {
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            MusicLibrary.setEstimatePlainLyricHighlight(it)
+        },
+    )
+}
+
+@Composable
 internal fun LyricsTranslationRows(
     translationTitle: String = "歌词翻译",
     includeRomanMode: Boolean = false,

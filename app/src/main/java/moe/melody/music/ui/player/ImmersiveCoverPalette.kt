@@ -4,7 +4,13 @@ import androidx.compose.ui.graphics.Color
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-data class ImmersiveCoverPalette(val top: Color, val bottom: Color)
+data class ImmersiveCoverPalette(
+    val top: Color,
+    val bottom: Color,
+    val edgeTop: Color = top,
+    val edgeBottom: Color = bottom,
+    val texture: ImmersiveTexturePalette? = null,
+)
 
 internal object ImmersiveCoverPaletteExtractor {
     fun fromPixels(pixels: IntArray, width: Int, height: Int): ImmersiveCoverPalette? {
@@ -15,6 +21,9 @@ internal object ImmersiveCoverPaletteExtractor {
         return ImmersiveCoverPalette(
             top = Color(soften(top ?: bottom!!)),
             bottom = Color(soften(bottom ?: top!!)),
+            edgeTop = Color(top ?: bottom!!),
+            edgeBottom = Color(bottom ?: top!!),
+            texture = ImmersiveTexturePaletteExtractor.fromPixels(pixels, width, height),
         )
     }
 

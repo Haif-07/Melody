@@ -124,6 +124,7 @@ internal fun immersiveFeatherBrush(
     feather: Float,
     startY: Float = 0f,
     endY: Float = Float.POSITIVE_INFINITY,
+    featherTop: Boolean = true,
 ): Brush {
     val edge = feather.coerceIn(0f, 0.5f)
     val topEdge = (edge * 1.35f).coerceAtMost(0.5f)
@@ -136,9 +137,13 @@ internal fun immersiveFeatherBrush(
         )
     }
     val stops = ArrayList<Pair<Float, Color>>(TailStopCount * 2)
-    for (index in 0 until TailStopCount) {
-        val t = index / (TailStopCount - 1f)
-        stops += (topEdge * t) to Color.Black.copy(alpha = smoothstep(t))
+    if (featherTop) {
+        for (index in 0 until TailStopCount) {
+            val t = index / (TailStopCount - 1f)
+            stops += (topEdge * t) to Color.Black.copy(alpha = smoothstep(t))
+        }
+    } else {
+        stops += 0f to Color.Black
     }
     for (index in 0 until TailStopCount) {
         val t = index / (TailStopCount - 1f)

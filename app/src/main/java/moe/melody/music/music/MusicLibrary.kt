@@ -46,6 +46,7 @@ object MusicLibrary {
     private const val KEY_LYRIC_FONT_SIZE = "lyric_font_size"
     private const val KEY_LYRIC_FONT_WEIGHT = "lyric_font_weight"
     private const val KEY_DROP_EMPTY_LYRIC_LINES = "drop_empty_lyric_lines"
+    private const val KEY_ESTIMATE_PLAIN_LYRIC_HIGHLIGHT = "estimate_plain_lyric_highlight"
     private const val KEY_TITLE_CENTERED = "title_centered"
     private const val KEY_LYRIC_TRANSLATION = "lyric_translation"
     private const val KEY_PLAY_BAR_LYRICS = "play_bar_lyrics"
@@ -315,11 +316,13 @@ object MusicLibrary {
         lyricCentered = prefs.getBoolean(KEY_LYRIC_CENTERED, true),
         immersiveCover = prefs.getBoolean(KEY_IMMERSIVE_COVER, false),
         coverFlipAnimation = prefs.getBoolean(KEY_COVER_FLIP, false),
-        playerBackground = prefs.getString(KEY_PLAYER_BACKGROUND, "blur") ?: "blur",
+        playerBackground = prefs.getString(KEY_PLAYER_BACKGROUND, "blur")
+            ?.takeIf { it == "blur" || it == "texture" } ?: "blur",
         flowStyle = prefs.getString(KEY_FLOW_STYLE, "system") ?: "system",
         lyricFontSize = prefs.getFloat(KEY_LYRIC_FONT_SIZE, 24f).coerceIn(14f, 36f),
         lyricFontWeight = prefs.getInt(KEY_LYRIC_FONT_WEIGHT, 500).coerceIn(300, 900),
         dropEmptyLyricLines = prefs.getBoolean(KEY_DROP_EMPTY_LYRIC_LINES, true),
+        estimatePlainLyricHighlight = prefs.getBoolean(KEY_ESTIMATE_PLAIN_LYRIC_HIGHLIGHT, false),
         titleCentered = prefs.getBoolean(KEY_TITLE_CENTERED, true),
         showLyricsTranslation = prefs.getBoolean(KEY_LYRIC_TRANSLATION, true),
         playBarLyrics = prefs.getBoolean(KEY_PLAY_BAR_LYRICS, false),
@@ -662,8 +665,9 @@ object MusicLibrary {
     }
 
     fun setPlayerBackground(mode: String) {
-        _settings.value = _settings.value.copy(playerBackground = mode)
-        prefs.edit().putString(KEY_PLAYER_BACKGROUND, mode).apply()
+        val background = mode.takeIf { it == "blur" || it == "texture" } ?: "blur"
+        _settings.value = _settings.value.copy(playerBackground = background)
+        prefs.edit().putString(KEY_PLAYER_BACKGROUND, background).apply()
     }
 
     fun setFlowStyle(style: String) {
@@ -692,6 +696,11 @@ object MusicLibrary {
         _settings.value = _settings.value.copy(dropEmptyLyricLines = enabled)
         prefs.edit().putBoolean(KEY_DROP_EMPTY_LYRIC_LINES, enabled).apply()
         PlaybackController.refreshLiveLyric()
+    }
+
+    fun setEstimatePlainLyricHighlight(enabled: Boolean) {
+        _settings.value = _settings.value.copy(estimatePlainLyricHighlight = enabled)
+        prefs.edit().putBoolean(KEY_ESTIMATE_PLAIN_LYRIC_HIGHLIGHT, enabled).apply()
     }
 
     fun setTitleCentered(centered: Boolean) {

@@ -23,7 +23,8 @@ internal object CoverSpinClock {
 }
 
 internal fun coverSpinEnabled(settings: MusicSettings): Boolean =
-    settings.coverRotate && settings.coverCircular && !settings.immersiveCover
+    settings.coverRotate && settings.coverCircular && !settings.immersiveCover &&
+        settings.playerBackground != "texture"
 
 @Composable
 internal fun CoverSpinDriver(

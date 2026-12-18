@@ -184,6 +184,7 @@ data class MusicSettings(
     val lyricFontWeight: Int = 500,
 
     val dropEmptyLyricLines: Boolean = true,
+    val estimatePlainLyricHighlight: Boolean = false,
     val titleCentered: Boolean = true,
     val showLyricsTranslation: Boolean = true,
     val showLyricRoman: Boolean = false,

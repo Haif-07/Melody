@@ -200,6 +200,7 @@ internal fun MiniPlayerBarContent(
     val coverCircular = rememberSetting { it.coverCircular }
     val coverRotate = rememberSetting { it.coverRotate }
     val immersiveCover = rememberSetting { it.immersiveCover }
+    val textureMode = rememberSetting { it.playerBackground == "texture" }
     val coverFlipEnabled = rememberSetting { it.coverFlipAnimation }
     val playBarLyricsEnabled = rememberSetting { it.playBarLyrics }
     val barLyricsTranslationEnabled = rememberSetting { it.playBarLyricsTranslation }
@@ -346,7 +347,7 @@ internal fun MiniPlayerBarContent(
                 url = track.coverUrlSmall ?: track.coverUrl,
                 enabled = coverFlipEnabled,
 
-                spin = coverRotate && coverCircular && !immersiveCover,
+                spin = coverRotate && coverCircular && !immersiveCover && !textureMode,
                 direction = state.playback.trackChangeDirection,
                 circular = coverCircular,
                 corner = coverShapeCorner,

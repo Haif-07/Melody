@@ -94,6 +94,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -144,6 +145,7 @@ import moe.melody.music.ui.components.LyricPickerSheet
 import moe.melody.music.ui.components.SheetCardAlpha
 import moe.melody.music.ui.effects.miuix.LocalAdvancedMaterialEnabled
 import moe.melody.music.ui.screens.LyricsFontRows
+import moe.melody.music.ui.screens.LyricsHighlightRows
 import moe.melody.music.ui.screens.LyricsPositionRows
 import moe.melody.music.ui.screens.TitlePositionRow
 import moe.melody.music.ui.utils.applyThemeAwareSystemBars
@@ -245,20 +247,12 @@ fun HyperPlayerPageContent(
     val navBarPadding = playerSafePadding.calculateBottomPadding().coerceAtLeast(16.dp)
     val contentTopPadding = statusBarPadding + 26.dp
 
-    val flowMode = settings.playerBackground == "flow"
+    val textureMode = settings.playerBackground == "texture"
     val flowDark = when (settings.flowStyle) {
         "dark" -> true
         "light" -> false
         else -> isAppDarkTheme()
     }
-    SideEffect { PlayerPagePalette.setLight(flowMode && !flowDark) }
-    val lightSystemBars = flowMode && !flowDark
-    DisposableEffect(lightSystemBars) {
-        val activity = context as? Activity
-        activity?.applyThemeAwareSystemBars(!lightSystemBars)
-        onDispose { activity?.applyThemeAwareSystemBars() }
-    }
-
     val circular = settings.coverCircular
     val pageCorner = if (circular) CoverCircleCorner else PlayPageCoverCorner
 
@@ -398,6 +392,7 @@ fun HyperPlayerPageContent(
         if (track.coverUrl == artworkUrl) artworkState.value = loaded
     }
     val artwork = artworkState.value
+    val texturePalette = artwork.second?.immersive
 
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
     val scope = rememberCoroutineScope()
@@ -423,6 +418,31 @@ fun HyperPlayerPageContent(
         val isLandscape = maxWidth > maxHeight
 
         val isTablet = minOf(maxWidth, maxHeight) >= 600.dp
+        val lyricsForeground by remember(state, isLandscape, isTablet, radioActive) {
+            derivedStateOf {
+                !radioActive && (isLandscape || isTablet || state.sheet.pageProgress >= 0.5f)
+            }
+        }
+        val lightControls = when {
+            lyricsForeground -> false
+            textureMode -> ((texturePalette?.texture?.surface ?: texturePalette?.edgeBottom)
+                ?.luminance() ?: 0f) > 0.36f
+            else -> false
+        }
+        SideEffect { PlayerPagePalette.setLight(lightControls) }
+        val lightSystemBars = when {
+            lyricsForeground -> false
+            textureMode -> (texturePalette?.edgeTop?.luminance() ?: 0f) > 0.179f
+            else -> false
+        }
+        DisposableEffect(lightSystemBars) {
+            val activity = context as? Activity
+            activity?.applyThemeAwareSystemBars(!lightSystemBars)
+            onDispose { activity?.applyThemeAwareSystemBars() }
+        }
+        val lyricsBackgroundProgress = remember(state, isLandscape, isTablet) {
+            { if (isLandscape || isTablet) 1f else state.sheet.pageProgress }
+        }
 
         val immersiveModeAllowed = !isLandscape && !isTablet
 
@@ -464,7 +484,7 @@ fun HyperPlayerPageContent(
         )
 
         val coverFlipEnabled = settings.coverFlipAnimation &&
-            !(immersiveCoverAllowed && settings.immersiveCover)
+            !(immersiveCoverAllowed && (settings.immersiveCover || textureMode))
         val coverFlipDirection = state.playback.trackChangeDirection
 
         val trackSwitching = rememberTrackSwitchFreeze(track)
@@ -476,12 +496,14 @@ fun HyperPlayerPageContent(
         }
 
         PlayerBackground(
-            flowMode = flowMode,
             flowDark = flowDark,
+            lyricsProgress = lyricsBackgroundProgress,
+            lyricsEnabled = !radioActive,
             coverBitmap = artwork.first,
             palette = artwork.second,
             advancedMaterial = advancedMaterial,
             immersiveCover = immersiveCoverAllowed && settings.immersiveCover && !isLandscape && !isTablet,
+            textureMode = textureMode,
             playing = ambientAnimate,
         )
 
@@ -537,7 +559,7 @@ fun HyperPlayerPageContent(
                 coverFlipEnabled = coverFlipEnabled,
                 coverFlipDirection = coverFlipDirection,
             )
-        } else if (immersiveCoverAllowed && settings.immersiveCover) {
+        } else if (immersiveCoverAllowed && (settings.immersiveCover || textureMode)) {
             ImmersivePortraitPlayerUi(
                 state = state,
                 track = track,
@@ -565,6 +587,7 @@ fun HyperPlayerPageContent(
                 chromeVisible = chromeVisible,
                 onToggleImmersive = toggleImmersiveHere,
                 onOpenLyricsSettings = { showLyricsSheet = true },
+                textureMode = textureMode,
             )
         } else {
             PortraitPlayerUi(
@@ -617,6 +640,10 @@ fun HyperPlayerPageContent(
                 Spacer(Modifier.height(8.dp))
                 LyricsSheetCard {
                     LyricsFontRows(dropEmptyTitle = "删除空白行")
+                }
+                Spacer(Modifier.height(8.dp))
+                LyricsSheetCard {
+                    LyricsHighlightRows()
                 }
                 Spacer(Modifier.height(8.dp))
                 LyricsSheetCard {
@@ -848,6 +875,7 @@ private fun ImmersivePortraitPlayerUi(
     chromeVisible: Boolean,
     onToggleImmersive: () -> Unit,
     onOpenLyricsSettings: () -> Unit,
+    textureMode: Boolean = false,
 ) {
     val inlineLyricActions = !radioMode
 
@@ -915,7 +943,7 @@ private fun ImmersivePortraitPlayerUi(
         val screenHeightPx = constraints.maxHeight.toFloat()
 
         val screenHeight = maxHeight
-        val coverSide = maxOf(maxWidth, screenHeight * 0.5f)
+        val coverSide = if (textureMode) maxWidth else maxOf(maxWidth, screenHeight * 0.5f)
         val coverSidePx = with(density) { coverSide.toPx() }
 
         val itemInset = PageSideInset + PlayerSpacing.ProgressSideInset
@@ -938,7 +966,7 @@ private fun ImmersivePortraitPlayerUi(
         } else {
             0f
         }
-        val coverTopPx = if (titleTopPx > 0f) {
+        val coverTopPx = if (!textureMode && titleTopPx > 0f) {
             (titleTopPx - titleGapPx - coverSidePx - anchorLiftPx).coerceAtLeast(0f)
         } else {
             0f
@@ -1148,6 +1176,19 @@ private fun ImmersivePortraitPlayerUi(
                                 onLongPress = rememberTrackCopyAction(track, radioMode),
                             )
                             Spacer(Modifier.height(8.dp))
+                            if (textureMode && !radioMode) {
+                                PlayerInlineLyrics(
+                                    trackKey = state.playback.song?.id.orEmpty(),
+                                    lines = lyrics,
+                                    currentIndex = lyricIndex,
+                                    loading = lyricsLoading,
+                                    centered = settings.lyricCentered,
+                                    durationMs = track.durationMs,
+                                    estimatePlain = settings.estimatePlainLyricHighlight,
+                                    modifier = Modifier.padding(horizontal = PlayerSpacing.ProgressSideInset),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
                         }
                     },
                 )
@@ -1180,14 +1221,16 @@ private fun ImmersivePortraitPlayerUi(
                     .drawWithContent {
                         drawContent()
 
-                        drawRect(
-                            color = Color.Black.copy(alpha = 0.08f * (1f - lyricsFadeOf())),
-                            blendMode = BlendMode.SrcAtop,
-                        )
+                        if (!textureMode) {
+                            drawRect(
+                                color = Color.Black.copy(alpha = 0.08f * (1f - lyricsFadeOf())),
+                                blendMode = BlendMode.SrcAtop,
+                            )
+                        }
                         val feather = ImmersiveCoverFeather * (1f - lyricsFadeOf())
                         if (feather > 0.001f) {
                             drawRect(
-                                brush = immersiveFeatherBrush(feather),
+                                brush = immersiveFeatherBrush(feather, featherTop = !textureMode),
                                 blendMode = BlendMode.DstIn,
                             )
                         }
@@ -1249,7 +1292,7 @@ private fun ImmersiveLyricsHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
-                color = PageTextPrimary,
+                color = Color.White,
                 fontSize = titleFontSize,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -1259,7 +1302,7 @@ private fun ImmersiveLyricsHeader(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = track.artist,
-                color = PageTextSecondary,
+                color = Color.White.copy(alpha = 0.66f),
                 style = MiuixTheme.textStyles.footnote1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1361,8 +1404,6 @@ private fun PortraitPlayerUi(
                     frameHeight - contentTopPadding - titleHeight - stageHeight
                     ).coerceAtLeast(0.dp)
                 val coverOffset = if (compact) 12.dp else 6.dp
-                val lyricCenterOffset =
-                    lyricViewportTop + stageHeight / 2 + coverOffset - frameHeight / 2
                 val stageInset = if (compact) 4.dp else PageSideInset
                 val stageFraction = if (compact) 0.88f else CoverSizeFraction
                 val stageContentWidth = (maxWidth - stageInset * 2).coerceAtLeast(0.dp)
@@ -1413,7 +1454,6 @@ private fun PortraitPlayerUi(
                     lyricViewportFrameHeight = frameHeight,
                     lyricViewportTopInset = lyricViewportTop,
                     lyricViewportBottomInset = lyricViewportBottom,
-                    lyricViewportCenterOffset = lyricCenterOffset,
                     lyricViewportImmersiveAlpha = immersiveAlpha,
 
                     coverOffsetY = coverOffset,
@@ -2496,12 +2536,6 @@ private fun HyperProgressBar(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
 
-    val progressSettings by MusicLibrary.settings.collectAsState()
-    val lightFlow = progressSettings.playerBackground == "flow" && when (progressSettings.flowStyle) {
-        "dark" -> false
-        "light" -> true
-        else -> !isAppDarkTheme()
-    }
     val trackColor = PageTextPrimary.copy(alpha = 0.19f)
     val fallbackColor = PageTextPrimary.copy(alpha = 0.82f)
 
@@ -2609,7 +2643,7 @@ private fun HyperProgressBar(
             content = PageTextPrimary,
             track = trackColor,
             fallback = fallbackColor,
-            glow = !lightFlow,
+            glow = !PlayerPagePalette.lightMode,
         )
     }
 }
