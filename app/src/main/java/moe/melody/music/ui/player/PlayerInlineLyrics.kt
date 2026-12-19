@@ -48,6 +48,7 @@ internal fun PlayerInlineLyrics(
     durationMs: Long,
     estimatePlain: Boolean,
     modifier: Modifier = Modifier,
+    textScale: Float = 1f,
 ) {
     val displayLines = rememberLyricDisplayLines(lines, durationMs, estimatePlain)
     val hasWordLyrics = remember(displayLines) { displayLines.any { it.words.isNotEmpty() } }
@@ -56,10 +57,11 @@ internal fun PlayerInlineLyrics(
     val alignFraction = remember(centered) { mutableFloatStateOf(if (centered) 1f else 0f) }
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val rowHeight = with(density) { InlineLyricLineHeight.toDp() }
+    val lineHeight = InlineLyricLineHeight * textScale
+    val rowHeight = with(density) { lineHeight.toDp() }
     val textStyle = MiuixTheme.textStyles.body2.copy(
-        fontSize = 16.sp,
-        lineHeight = InlineLyricLineHeight,
+        fontSize = 16.sp * textScale,
+        lineHeight = lineHeight,
         fontWeight = FontWeight.Medium,
         textAlign = if (centered) TextAlign.Center else TextAlign.Start,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -79,7 +81,7 @@ internal fun PlayerInlineLyrics(
                 Text(
                     text = if (loading) "歌词加载中…" else "暂无歌词",
                     color = PlayerPagePalette.secondary,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp * textScale,
                 )
             } else {
                 key(trackKey) {

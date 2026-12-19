@@ -33,9 +33,8 @@ internal object LocalArtwork {
         val localUri = Uri.decode(url.removePrefix(PREFIX).substringBefore('#'))
         if (localUri.isBlank()) return null
         val parsed = Uri.parse(localUri)
-        val dir = File(context.cacheDir, DIR).apply { if (!exists()) mkdirs() }
-        val cacheKey = "$CACHE_VERSION|$localUri|${sourceStamp(context, parsed)}"
-        val target = File(dir, digest(cacheKey) + ".img")
+        val target = cacheFile(context, localUri, parsed)
+        val dir = target.parentFile ?: return null
         if (!refresh && target.isFile && target.length() in 1..LocalArtworkReader.MAX_ARTWORK_BYTES.toLong()) {
             val cached = runCatching { target.readBytes() }.getOrNull()
             if (cached != null && isImage(cached)) {
@@ -55,6 +54,19 @@ internal object LocalArtwork {
         }
         prune(dir)
         return bytes
+    }
+
+    /** Expose the same embedded-art cache to Media3 and the system media controls. */
+    fun file(context: Context, url: String): File? {
+        if (read(context, url) == null) return null
+        val localUri = Uri.decode(url.removePrefix(PREFIX).substringBefore('#'))
+        return cacheFile(context, localUri, Uri.parse(localUri)).takeIf { it.isFile && it.length() > 0L }
+    }
+
+    private fun cacheFile(context: Context, localUri: String, uri: Uri): File {
+        val dir = File(context.cacheDir, DIR).apply { if (!exists()) mkdirs() }
+        val cacheKey = "$CACHE_VERSION|$localUri|${sourceStamp(context, uri)}"
+        return File(dir, digest(cacheKey) + ".img")
     }
 
     private fun extract(context: Context, uri: Uri): ByteArray? {

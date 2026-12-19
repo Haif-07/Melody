@@ -1219,18 +1219,7 @@ object PlaybackController {
                 preferredPlugin = if (song.isMusicFree) queuePreferredPlugin else "",
             )
         }
-        val artwork: Uri? = when {
-            song.cover.isBlank() -> if (song.isLocal) {
-                null
-            } else {
-                ArtworkProvider.artworkUri(song, CoverSize.LARGE.request)
-            }
-            song.cover.startsWith("file://") || song.cover.startsWith("content://") ->
-                runCatching { Uri.parse(song.cover) }.getOrNull()
-            song.cover.startsWith("/") ->
-                runCatching { Uri.fromFile(java.io.File(song.cover)) }.getOrNull()
-            else -> ArtworkProvider.artworkUri(song, CoverSize.LARGE.request)
-        }
+        val artwork = ArtworkProvider.artworkUri(song, CoverSize.LARGE.request)
         return MediaItem.Builder()
             .setMediaId(song.id)
             .setUri(uri)

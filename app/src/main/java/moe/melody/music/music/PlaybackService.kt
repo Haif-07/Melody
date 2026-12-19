@@ -29,17 +29,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoRendererEventListener
-import androidx.media3.extractor.ExtractorsFactory
-import androidx.media3.extractor.amr.AmrExtractor
-import androidx.media3.extractor.flac.FlacExtractor
-import androidx.media3.extractor.mp3.Mp3Extractor
-import androidx.media3.extractor.mp4.FragmentedMp4Extractor
-import androidx.media3.extractor.mp4.Mp4Extractor
-import androidx.media3.extractor.text.SubtitleParser
-import androidx.media3.extractor.ogg.OggExtractor
-import androidx.media3.extractor.ts.Ac3Extractor
-import androidx.media3.extractor.ts.AdtsExtractor
-import androidx.media3.extractor.wav.WavExtractor
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -58,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class PlaybackService : MediaSessionService() {
@@ -117,19 +108,19 @@ class PlaybackService : MediaSessionService() {
         }
         serviceScope.launch {
             combine(
-                PlaybackController.state,
-                MusicLibrary.favorites,
-                ListenMoeController.state,
-                MusicLibrary.settings,
+                PlaybackController.state.map { it.song?.id to it.mode }.distinctUntilChanged(),
+                MusicLibrary.favorites.map { favorites -> favorites.map { it.id }.toSet() }.distinctUntilChanged(),
+                ListenMoeController.state.map { it.active }.distinctUntilChanged(),
+                MusicLibrary.settings.map { it.hideControllerIcons to it.controllerRightIcon }.distinctUntilChanged(),
             ) { st, fav, radio, settings ->
-                val id = st.song?.id
+                val (id, mode) = st
                 RadioLayoutKey(
-                    mode = st.mode,
+                    mode = mode,
                     songId = id,
-                    liked = id != null && fav.any { it.id == id },
-                    radio = radio.active,
-                    hideIcons = settings.hideControllerIcons,
-                    rightIcon = settings.controllerRightIcon,
+                    liked = id != null && id in fav,
+                    radio = radio,
+                    hideIcons = settings.first,
+                    rightIcon = settings.second,
                 )
             }.distinctUntilChanged().collect { updateCustomLayout() }
         }
@@ -148,19 +139,7 @@ class PlaybackService : MediaSessionService() {
         val highPrecision = settings.highPrecisionOutput
         val mediaSourceFactory = ProgressiveMediaSource.Factory(
             MediaCache.dataSourceFactory(this),
-            ExtractorsFactory {
-                arrayOf(
-                    Mp3Extractor(),
-                    FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
-                    Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
-                    FlacExtractor(),
-                    OggExtractor(),
-                    WavExtractor(),
-                    AdtsExtractor(),
-                    AmrExtractor(),
-                    Ac3Extractor(),
-                )
-            },
+            DefaultExtractorsFactory(),
         )
 
         mediaSourceFactory.setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))

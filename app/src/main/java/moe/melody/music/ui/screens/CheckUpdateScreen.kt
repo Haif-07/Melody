@@ -1,9 +1,10 @@
 package moe.melody.music.ui.screens
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -33,14 +34,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import moe.melody.music.ui.components.MelodyLogo
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,10 +62,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.sqrt
-import kotlinx.coroutines.launch
 import moe.melody.music.music.LocalRailContentInset
 import moe.melody.music.music.UpdateCheckResult
 import moe.melody.music.music.UpdateChecker
+import moe.melody.music.music.UpdateDownload
 import moe.melody.music.music.UpdateInfo
 import moe.melody.music.ui.components.GlassMenuOption
 import moe.melody.music.ui.components.GlassMenuSection
@@ -111,9 +112,8 @@ fun CheckUpdateScreen(
     backdrop: LayerBackdrop,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val scheme = MiuixTheme.colorScheme
-    val versionName = remember(context) { safeVersionName(context) }
+    val versionName = remember(context) { UpdateChecker.currentVersion(context) }
     val scrollBehavior = MiuixScrollBehavior()
     val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
     val contentStart = 24.dp + LocalRailContentInset.current() +
@@ -123,32 +123,40 @@ fun CheckUpdateScreen(
     val moreAnchor = rememberGlassPopupAnchor()
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var includePrerelease by remember { mutableStateOf(UpdateChecker.includePrerelease(context)) }
+    var startupPromptEnabled by remember { mutableStateOf(UpdateChecker.startupPromptEnabled(context)) }
+    val flowTest = remember(context) { UpdateChecker.isFlowTest(context) }
+    var simulateUpdate by remember { mutableStateOf(UpdateChecker.simulateUpdate(context)) }
 
     val popupSourceBackdrop = rememberLayerBackdrop()
 
     var checking by remember { mutableStateOf(true) }
     var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var lastInfo by remember { mutableStateOf<UpdateInfo?>(null) }
-    var downloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
+    val downloadState by UpdateDownload.state.collectAsState()
+    val downloading = downloadState.downloading
+    val progress = downloadState.progress
+    var pendingDownload by remember { mutableStateOf<UpdateInfo?>(null) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pendingDownload?.let { UpdateDownload.start(context, it) }
+        pendingDownload = null
+    }
 
-    fun runCheck(prerelease: Boolean = includePrerelease) {
-        scope.launch {
-            checking = true
-            result = null
-            val checked = UpdateChecker.check(versionName, prerelease)
-            result = checked
-            checking = false
-            if (checked is UpdateCheckResult.Failed) {
-                Toast.makeText(context, "检查更新失败", Toast.LENGTH_SHORT).show()
-            }
+    var checkRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(versionName, includePrerelease, checkRequest, simulateUpdate) {
+        checking = true
+        result = null
+        val checked = UpdateChecker.check(versionName, includePrerelease, simulateUpdate)
+        if (checked is UpdateCheckResult.Available) lastInfo = checked.info
+        result = checked
+        checking = false
+        if (checked is UpdateCheckResult.Failed) {
+            Toast.makeText(context, "检查更新失败", Toast.LENGTH_SHORT).show()
         }
     }
 
-    LaunchedEffect(Unit) { runCheck() }
-
     val available = result as? UpdateCheckResult.Available
-    if (available != null) lastInfo = available.info
+        ?: downloadState.info?.let { UpdateCheckResult.Available(it) }
+    val displayedInfo = available?.info ?: lastInfo
     val titleAlpha by animateFloatAsState(
         targetValue = if (available != null) 1f else 0f,
         animationSpec = tween(260, easing = FastOutSlowInEasing),
@@ -164,42 +172,29 @@ fun CheckUpdateScreen(
         label = "updateTransition",
     )
 
-    fun downloadUpdate(info: UpdateInfo) {
-        if (downloading || info.downloadUrl.isBlank()) return
-        scope.launch {
-            downloading = true
-            progress = 0f
-            val uri = UpdateChecker.download(
-                context,
-                info.downloadUrl,
-                info.apkName.ifBlank { "Melody-update.apk" },
-            ) { progress = it }
-            downloading = false
-            if (uri == null) {
-                Toast.makeText(context, "下载失败", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-
-            if (!context.packageManager.canRequestPackageInstalls()) {
-                val _ = runCatching {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:${context.packageName}"),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }
-                return@launch
-            }
-            val _ = runCatching {
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
+    fun installUpdate() {
+        downloadState.uri?.let { uri ->
+            runCatching { UpdateDownload.install(context, uri) }.onFailure {
+                Toast.makeText(context, "无法打开安装程序，请从下载目录安装", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    LaunchedEffect(downloadState.error) {
+        downloadState.error?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        if (downloading) return
+        if (!flowTest && downloadState.uri != null && downloadState.info?.downloadUrl == info.downloadUrl) {
+            installUpdate()
+            return
+        }
+        if (info.downloadUrl.isBlank()) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingDownload = info
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else UpdateDownload.start(context, info)
     }
 
     Box(
@@ -308,7 +303,7 @@ fun CheckUpdateScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "版本 $versionName",
+                        text = "版本 $versionName" + if (flowTest) " · 更新测试版" else "",
                         fontSize = 14.sp,
                         color = scheme.onSurfaceVariantSummary,
                         textAlign = TextAlign.Center,
@@ -328,7 +323,7 @@ fun CheckUpdateScreen(
                     )
                 }
                 Button(
-                    onClick = { runCheck() },
+                    onClick = { checkRequest++ },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -340,7 +335,7 @@ fun CheckUpdateScreen(
                 Spacer(Modifier.height(16.dp))
             }
 
-            lastInfo?.let { info ->
+            displayedInfo?.let { info ->
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -365,10 +360,14 @@ fun CheckUpdateScreen(
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
                         Text(
-                            text = if (downloading) {
-                                "下载更新 ${(progress * 100).toInt()}%"
-                            } else {
-                                "下载更新"
+                            text = when {
+                                downloading && progress != null -> "下载更新 ${(progress * 100).toInt()}%"
+                                downloading -> "正在下载更新…"
+                                flowTest && downloadState.uri != null -> "重新测试下载"
+                                flowTest -> "开始测试下载"
+                                downloadState.uri != null && downloadState.info?.downloadUrl == info.downloadUrl -> "安装更新"
+                                downloadState.error != null -> "重新下载更新"
+                                else -> "下载更新"
                             },
                         )
                     }
@@ -394,7 +393,25 @@ fun CheckUpdateScreen(
         onDismiss = { moreMenuExpanded = false },
         sections = listOf(
             GlassMenuSection(
-                options = listOf(
+                options = listOfNotNull(
+                    if (flowTest) GlassMenuOption(
+                        label = "模拟有更新（测试）",
+                        selected = simulateUpdate,
+                    ) {
+                        if (!downloading) {
+                            simulateUpdate = !simulateUpdate
+                            UpdateChecker.setSimulateUpdate(context, simulateUpdate)
+                            UpdateDownload.clearFinished()
+                            lastInfo = null
+                        }
+                    } else null,
+                    GlassMenuOption(
+                        label = "启动时提醒更新",
+                        selected = startupPromptEnabled,
+                    ) {
+                        startupPromptEnabled = !startupPromptEnabled
+                        UpdateChecker.setStartupPromptEnabled(context, startupPromptEnabled)
+                    },
                     GlassMenuOption(
                         label = "获取测试版更新",
                         selected = includePrerelease,
@@ -402,7 +419,6 @@ fun CheckUpdateScreen(
                         val next = !includePrerelease
                         includePrerelease = next
                         UpdateChecker.setIncludePrerelease(context, next)
-                        runCheck(next)
                     },
                 ),
             ),
@@ -607,11 +623,4 @@ private fun rememberCardLogoBlend(): List<BlendColorEntry> {
             )
         }
     }
-}
-
-private fun safeVersionName(context: Context): String = try {
-    @Suppress("DEPRECATION")
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.0"
-} catch (_: Throwable) {
-    "1.0.0"
 }

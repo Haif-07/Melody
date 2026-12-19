@@ -21,8 +21,14 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 82
-        versionName = (findProperty("appVersionName") as String?) ?: "2.6.11"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 83
+        versionName = (findProperty("appVersionName") as String?) ?: "2.6.12"
+        resValue(
+            "bool",
+            "update_flow_test",
+            providers.gradleProperty("updateFlowTest")
+                .map { it.toBoolean().toString() }.getOrElse("false"),
+        )
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -108,6 +114,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = false
+        resValues = true
         aidl = true
     }
 }
@@ -137,6 +144,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
 
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
 
     implementation(libs.miuix.ui)
     implementation(libs.miuix.material)

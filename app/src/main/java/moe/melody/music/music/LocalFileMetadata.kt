@@ -32,6 +32,10 @@ internal object LocalFileMetadata {
 
     fun tags(context: Context, uri: Uri): BasicTags = tags(properties(context, uri))
 
+    fun waveProperties(context: Context, uri: Uri): LocalWaveMetadata.Properties? = runCatching {
+        open(context, uri)?.use(LocalWaveMetadata::read)
+    }.getOrNull()
+
     fun artwork(context: Context, uri: Uri, valid: (ByteArray) -> Boolean): ByteArray? = runCatching {
         descriptor(context, uri)?.use { source ->
             val pictures = TagLib.getPictures(source.dup().detachFd())

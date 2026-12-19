@@ -4,6 +4,7 @@ import androidx.compose.runtime.setValue
 
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.MediaType
@@ -178,18 +179,28 @@ internal object HttpClient {
         connectMs: Int = DEFAULT_CONNECT_MS,
         readMs: Int = DEFAULT_READ_MS,
         headers: Map<String, String> = emptyMap(),
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null,
+        checkActive: () -> Unit = {},
     ): Int = try {
+        checkActive()
         val builder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> builder.header(k, v) }
         clientFor(connectMs, readMs).newCall(builder.build()).execute().use { response ->
             if (response.isSuccessful) {
-                response.body()?.byteStream()?.use { input ->
-                    target.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                val body = response.body() ?: return@use -1
+                val total = body.contentLength().coerceAtLeast(0L)
+                val downloaded = body.byteStream().use { input ->
+                    target.outputStream().use { output ->
+                        input.copyDownloadTo(output, checkActive, total, onProgress)
+                    }
                 }
+                if (downloaded == 0L || (total > 0L && downloaded != total)) return@use -1
             }
             response.code()
         }
-    } catch (_: Throwable) {
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
         -1
     }
 }

@@ -129,7 +129,7 @@ import kotlinx.coroutines.withContext
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import moe.melody.music.music.AudioQuality
-import moe.melody.music.music.Downloader
+import moe.melody.music.music.SongDownloadService
 import moe.melody.music.music.MiPlayAudioManager
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.PlaylistCoverStore
@@ -163,6 +163,7 @@ import moe.melody.music.ui.components.CommentsSheet
 import moe.melody.music.ui.components.ArtistPickerSheet
 import moe.melody.music.ui.components.ConfirmDialog
 import moe.melody.music.ui.components.GlassDialog
+import moe.melody.music.ui.components.StartupUpdatePrompt
 import moe.melody.music.ui.components.GlassTopBarBandDefaults
 import moe.melody.music.ui.components.GlassTopBarBandHost
 import moe.melody.music.ui.components.GlassMenuOption
@@ -215,6 +216,7 @@ import moe.melody.music.ui.player.MiniPlayerToNavBarSpacing
 import moe.melody.music.ui.player.rememberHyperPlayerState
 import moe.melody.music.ui.screens.AlbumScreen
 import moe.melody.music.ui.screens.AboutAppScreen
+import moe.melody.music.music.UpdateDownload
 import moe.melody.music.ui.screens.CheckUpdateScreen
 import moe.melody.music.ui.screens.ArtistScreen
 import moe.melody.music.ui.screens.ArtistContentScreen
@@ -401,6 +403,8 @@ private data object RootRoute : NavKey
 class MainActivity : ComponentActivity() {
     companion object {
         val pendingOpenUris = MutableStateFlow<List<String>>(emptyList())
+        val pendingOpenUpdates = MutableStateFlow(false)
+        val pendingOpenLocalSongs = MutableStateFlow(false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -454,6 +458,16 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     private fun captureOpenIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == UpdateDownload.ACTION_OPEN_UPDATES) {
+            pendingOpenUpdates.value = true
+            intent.action = null
+            return
+        }
+        if (intent.action == SongDownloadService.ACTION_OPEN_LOCAL_SONGS) {
+            pendingOpenLocalSongs.value = true
+            intent.action = null
+            return
+        }
         val uris = buildList {
             when (intent.action) {
                 Intent.ACTION_VIEW -> intent.data?.let { add(it.toString()) }
@@ -1245,6 +1259,24 @@ fun MelodyApp() {
             preferFirstSource = preferFirstSource,
             onUnavailableSource = onUnavailableSource,
         )
+    }
+
+    val openUpdates by MainActivity.pendingOpenUpdates.collectAsState()
+    LaunchedEffect(openUpdates) {
+        if (!openUpdates) return@LaunchedEffect
+        MainActivity.pendingOpenUpdates.value = false
+        if (route !is MusicRoute.CheckUpdate) navigateFromPlayer(MusicRoute.CheckUpdate())
+    }
+
+    val openLocalSongs by MainActivity.pendingOpenLocalSongs.collectAsState()
+    LaunchedEffect(openLocalSongs) {
+        if (!openLocalSongs) return@LaunchedEffect
+        MainActivity.pendingOpenLocalSongs.value = false
+        searchExpanded = false
+        playerState.collapse()
+        if ((route as? MusicRoute.LibraryContent)?.selectedTab != 0) {
+            pushRoute(MusicRoute.LibraryContent(selectedTab = 0))
+        }
     }
 
     val openUris by MainActivity.pendingOpenUris.collectAsState()
@@ -2717,6 +2749,12 @@ fun MelodyApp() {
             }
         }
 
+            StartupUpdatePrompt(
+                backdrop = activeBackdrop,
+                canShow = !overlayVisible,
+                onOpenUpdates = { navigateFromPlayer(MusicRoute.CheckUpdate()) },
+            )
+
             CreatePlaylistDialog(
                 show = showCreateDialog,
                 onDismiss = { showCreateDialog = false },
@@ -2832,15 +2870,8 @@ fun MelodyApp() {
                     appPickerSong = song
                 },
                 onDownload = { song ->
-                    Toast.makeText(context, "开始下载…", Toast.LENGTH_SHORT).show()
-                    scope.launch {
-                        val result = Downloader.download(context, song)
-                        val message = when (result) {
-                            is Downloader.Result.Success -> "下载完成"
-                            is Downloader.Result.Failure -> result.message
-                        }
-                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                    }
+                    val started = SongDownloadService.enqueue(context, song)
+                    Toast.makeText(context, if (started) "已加入下载队列" else "无法启动下载，请重试", Toast.LENGTH_SHORT).show()
                 },
                 onShare = { song ->
                     scope.launch {

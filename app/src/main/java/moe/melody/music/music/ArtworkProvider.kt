@@ -26,7 +26,10 @@ class ArtworkProvider : ContentProvider() {
         }
 
         fun artworkUri(url: String, size: Int = 1200): Uri? {
-            if (url.isBlank() || !url.startsWith("http", ignoreCase = true)) return null
+            if (url.isBlank()) return null
+            if (url.startsWith("file://") || url.startsWith("content://")) return Uri.parse(url)
+            if (url.startsWith("/")) return Uri.fromFile(File(url))
+            if (!url.startsWith("http", ignoreCase = true) && !LocalArtwork.isLocalArt(url)) return null
             return Uri.Builder()
                 .scheme("content")
                 .authority(AUTHORITY)
@@ -38,7 +41,15 @@ class ArtworkProvider : ContentProvider() {
 
         fun artworkUri(song: Song, size: Int = 1200): Uri? {
             val override = CoverOverrideStore.get(song)
-            return artworkUri(override.ifBlank { song.cover.ifBlank { song.picId } }, size)
+            val source = override.ifBlank {
+                if (song.isLocal) {
+                    if (LocalArtwork.isLocalArt(song.cover)) song.cover
+                    else LocalArtwork.uriFor(song.localUri, song.cover)
+                } else {
+                    song.cover.ifBlank { song.picId }
+                }
+            }
+            return artworkUri(source, size)
         }
 
         private fun fileDir(context: android.content.Context): File =
@@ -129,7 +140,16 @@ class ArtworkProvider : ContentProvider() {
             ?: uri.lastPathSegment?.takeIf { it.isNotBlank() && it != "direct" }
             ?: return null
         val size = uri.getQueryParameter("size")?.toIntOrNull()?.coerceIn(128, 2048) ?: 1200
-        val file = materialize(context, picId, size) ?: return null
+        val file = if (LocalArtwork.isLocalArt(picId)) {
+            LocalArtwork.file(context, picId) ?: run {
+                val fallback = LocalArtwork.fallbackOf(picId)
+                if (fallback.isBlank() || LocalArtwork.isLocalArt(fallback)) return null
+                val fallbackUri = artworkUri(fallback, size) ?: return null
+                return context.contentResolver.openAssetFileDescriptor(fallbackUri, mode)
+            }
+        } else {
+            materialize(context, picId, size)
+        } ?: return null
         val pfd = runCatching {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         }.getOrNull() ?: return null

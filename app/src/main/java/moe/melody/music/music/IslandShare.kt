@@ -26,7 +26,10 @@ class IslandShareNotificationProvider(context: Context) : MediaNotification.Prov
             mediaSession,
             customLayout,
             actionFactory,
-            onNotificationChangedCallback,
+            { updated ->
+                IslandShare.attach(updated.notification)
+                onNotificationChangedCallback.onNotificationChanged(updated)
+            },
         )
         IslandShare.attach(created.notification)
         return created

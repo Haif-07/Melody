@@ -12,9 +12,9 @@ internal class PcmFormatAdapter : BaseAudioProcessor() {
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT -> AudioProcessor.AudioFormat(
-                C.ENCODING_PCM_FLOAT,
                 inputAudioFormat.sampleRate,
                 inputAudioFormat.channelCount,
+                C.ENCODING_PCM_FLOAT,
             )
             else -> AudioProcessor.AudioFormat.NOT_SET
         }

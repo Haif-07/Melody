@@ -1,15 +1,11 @@
 package moe.melody.music.music
 
-import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
-import android.os.Environment
-import android.provider.MediaStore
-
+import android.content.pm.PackageManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import moe.melody.music.R
 import org.json.JSONArray
 
 data class UpdateInfo(
@@ -59,11 +55,10 @@ object UpdateChecker {
     private const val RELEASES_API =
         "https://api.github.com/repos/Haif-07/Melody/releases?per_page=10"
     private const val USER_AGENT = "Melody-Android"
-    private const val DOWNLOAD_MIRROR = "https://v4.gh-proxy.com/"
     private const val PREFS_NAME = "music_prefs"
     private const val KEY_INCLUDE_PRERELEASE = "update_include_prerelease"
-
-    private const val DOWNLOAD_IO_TIMEOUT_MS = 30_000
+    private const val KEY_STARTUP_PROMPT = "update_startup_prompt"
+    private const val KEY_SIMULATE_UPDATE = "update_test_available"
 
     private val VERSION_PATTERN =
         Regex("""(\d+(?:\.\d+)+)(?:[\s\-_.]?([A-Za-z][A-Za-z0-9.]*))?""")
@@ -84,11 +79,34 @@ object UpdateChecker {
             .apply()
     }
 
-    private val downloadClient: OkHttpClient by lazy {
-        HttpClient.clientFor(
-            readMs = DOWNLOAD_IO_TIMEOUT_MS,
-            writeMs = DOWNLOAD_IO_TIMEOUT_MS,
-        )
+    fun startupPromptEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_STARTUP_PROMPT, true)
+
+    fun setStartupPromptEnabled(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_STARTUP_PROMPT, value).apply()
+    }
+
+    fun isFlowTest(context: Context): Boolean = context.resources.getBoolean(R.bool.update_flow_test)
+
+    fun simulateUpdate(context: Context): Boolean = isFlowTest(context) &&
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SIMULATE_UPDATE, true)
+
+    fun setSimulateUpdate(context: Context, value: Boolean) {
+        if (!isFlowTest(context)) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_SIMULATE_UPDATE, value).apply()
+    }
+
+    fun currentVersion(context: Context): String = try {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.PackageInfoFlags.of(0L),
+        ).versionName ?: "1.0.0"
+    } catch (_: Exception) {
+        "1.0.0"
     }
 
     private class ReleaseEntry(
@@ -106,6 +124,7 @@ object UpdateChecker {
     suspend fun check(
         currentVersion: String,
         includePrerelease: Boolean = false,
+        simulateUpdate: Boolean = false,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val body = HttpClient.text(
             RELEASES_API,
@@ -153,12 +172,13 @@ object UpdateChecker {
                 )
             }
 
-            val downloadable = entries.filter { it.downloadUrl.isNotBlank() }
-            val selected = if (includePrerelease) {
-                downloadable.firstOrNull { it.isPrerelease }
-                    ?: downloadable.firstOrNull { !it.isPrerelease }
-            } else {
-                downloadable.firstOrNull { !it.isPrerelease }
+            val downloadable = entries.filter {
+                it.downloadUrl.isNotBlank() && (includePrerelease || !it.isPrerelease)
+            }
+            val selected = downloadable.maxWithOrNull { left, right ->
+                compareVersions(left.version, right.version).takeIf { it != 0 }
+                    ?: compareValues(!left.isPrerelease, !right.isPrerelease).takeIf { it != 0 }
+                    ?: right.index.compareTo(left.index)
             } ?: return@withContext UpdateCheckResult.Failed("未找到更新信息")
 
             val info = UpdateInfo(
@@ -172,25 +192,19 @@ object UpdateChecker {
                 isPrerelease = selected.isPrerelease,
             )
 
-            if (currentVersion == "9.9.9.9") return@withContext UpdateCheckResult.Available(info)
+            if (simulateUpdate) return@withContext UpdateCheckResult.Available(info)
 
             val current = parseVersion(currentVersion)
                 ?: return@withContext UpdateCheckResult.Available(info)
-
-            if (includePrerelease && selected.isPrerelease) {
-                val byNumbers = compareNumbers(selected.version.numbers, current.numbers)
-                if (byNumbers > 0 || (byNumbers == 0 && !sameVersion(selected.version, current))) {
-                    return@withContext UpdateCheckResult.Available(info)
-                }
-                return@withContext UpdateCheckResult.UpToDate
-            }
 
             if (hasUpdate(selected, current, entries)) {
                 UpdateCheckResult.Available(info)
             } else {
                 UpdateCheckResult.UpToDate
             }
-        } catch (_: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             UpdateCheckResult.Failed("解析更新信息失败")
         }
     }
@@ -200,22 +214,23 @@ object UpdateChecker {
         current: AppVersion,
         entries: List<ReleaseEntry>,
     ): Boolean {
-        val byNumbers = compareNumbers(remote.version.numbers, current.numbers)
-        if (byNumbers != 0) return byNumbers > 0
+        if (sameVersion(remote.version, current)) return false
+        val byVersion = compareVersions(remote.version, current)
+        if (byVersion != 0) return byVersion > 0
 
-        val remoteStage = remote.version.stage
-        val currentStage = current.stage
-        val bothKnown = remoteStage != VersionStage.OTHER && currentStage != VersionStage.OTHER
-        if (bothKnown) {
-            if (remoteStage.rank != currentStage.rank) return remoteStage.rank > currentStage.rank
-            val sequential = remoteStage == VersionStage.RC || remoteStage == VersionStage.BETA
-            if (sequential && remote.version.stageIndex != current.stageIndex) {
-                return remote.version.stageIndex > current.stageIndex
-            }
-        }
+        // Unknown suffixes keep their existing release-order comparison.
+        if (remote.version.stage != VersionStage.OTHER) return false
 
         val currentEntry = entries.firstOrNull { sameVersion(it.version, current) } ?: return false
         return remote.index < currentEntry.index
+    }
+
+    private fun compareVersions(a: AppVersion, b: AppVersion): Int {
+        val byNumbers = compareNumbers(a.numbers, b.numbers)
+        if (byNumbers != 0) return byNumbers
+        val byStage = a.stage.rank.compareTo(b.stage.rank)
+        if (byStage != 0) return byStage
+        return a.stageIndex.compareTo(b.stageIndex)
     }
 
     private fun compareNumbers(a: List<Int>, b: List<Int>): Int {
@@ -256,70 +271,4 @@ object UpdateChecker {
             else -> AppVersion(numbers, VersionStage.OTHER, 0, raw)
         }
     }
-
-    suspend fun download(
-        context: Context,
-        url: String,
-        displayName: String,
-        onProgress: (Float) -> Unit,
-    ): Uri? = withContext(Dispatchers.IO) {
-        var target: Uri? = null
-        try {
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: return@withContext null
-            target = uri
-            val out = resolver.openOutputStream(uri) ?: return@withContext null
-            val request = Request.Builder()
-                .url(mirrorUrl(url))
-                .header("User-Agent", USER_AGENT)
-                .get()
-                .build()
-            downloadClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body() ?: return@withContext null
-                val total = body.contentLength()
-                val input = body.byteStream()
-                var lastPercent = -1
-                out.use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read: Int
-                    var done = 0L
-                    while (input.read(buffer).also { read = it } != -1) {
-                        output.write(buffer, 0, read)
-                        done += read
-                        if (total > 0L) {
-                            val percent = (done * 100L / total).toInt()
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                val progress = percent / 100f
-                                withContext(Dispatchers.Main) { onProgress(progress) }
-                            }
-                        }
-                    }
-                    output.flush()
-                }
-            }
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            target
-        } catch (_: Throwable) {
-            target?.let { val _ = runCatching { context.contentResolver.delete(it, null, null) } }
-            null
-        }
-    }
-
-    private fun mirrorUrl(url: String): String =
-        if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-            DOWNLOAD_MIRROR + url
-        } else {
-            url
-        }
 }

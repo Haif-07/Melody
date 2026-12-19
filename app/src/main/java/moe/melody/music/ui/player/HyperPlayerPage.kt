@@ -940,6 +940,11 @@ private fun ImmersivePortraitPlayerUi(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screenWidthPx = constraints.maxWidth.toFloat()
         val screenHeightPx = constraints.maxHeight.toFloat()
+        // Keep the accepted 1200 × 2670 layout; use some extra height for larger text.
+        val textureTextScale = if (textureMode && screenWidthPx > 0f) {
+            (1f + (screenHeightPx / screenWidthPx / TextureTypographyReferenceAspectRatio - 1f)
+                .coerceAtLeast(0f) * 1.5f).coerceAtMost(1.2f)
+        } else 1f
 
         val screenHeight = maxHeight
         val coverSide = if (textureMode) maxWidth else maxOf(maxWidth, screenHeight * 0.5f)
@@ -1173,6 +1178,7 @@ private fun ImmersivePortraitPlayerUi(
                                 sheet = null,
                                 direction = state.playback.trackChangeDirection,
                                 onLongPress = rememberTrackCopyAction(track, radioMode),
+                                textScale = textureTextScale,
                             )
                             Spacer(Modifier.height(8.dp))
                             if (textureMode && !radioMode) {
@@ -1185,6 +1191,7 @@ private fun ImmersivePortraitPlayerUi(
                                     durationMs = track.durationMs,
                                     estimatePlain = settings.estimatePlainLyricHighlight,
                                     modifier = Modifier.padding(horizontal = PlayerSpacing.ProgressSideInset),
+                                    textScale = textureTextScale,
                                 )
                                 Spacer(Modifier.height(8.dp))
                             }
@@ -2161,13 +2168,14 @@ private fun PlayerTitle(
 
     direction: Int = 1,
     onLongPress: (() -> Unit)? = null,
+    textScale: Float = 1f,
 ) {
     val density = LocalDensity.current
-    val titleFontSize = with(density) { (23.sp.toPx() - 2f).toSp() }
+    val titleFontSize = with(density) { (23.sp.toPx() - 2f).toSp() } * textScale
     val artistFontSize = with(density) {
         val base = MiuixTheme.textStyles.footnote1.fontSize
         if (base == TextUnit.Unspecified) 13.sp else (base.toPx() + 2f).toSp()
-    }
+    } * textScale
 
     BoxWithConstraints(
         modifier = modifier
@@ -2259,7 +2267,7 @@ private fun PlayerTitle(
                                     translationX = ((size.width - titleLineWidth) / 2f) * titleAlign
                                 },
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(6.dp * textScale))
                         Text(
                             text = target.artist,
                             color = PageTextSecondary,
@@ -2284,6 +2292,7 @@ private fun PlayerTitle(
 }
 
 private const val PlayerTitleSlideMs = 400
+private const val TextureTypographyReferenceAspectRatio = 2670f / 1200f
 private val PlayerTitleEdgeFadeWidth = 12.dp
 
 private fun trackTitleKey(track: PlayerTrack): String = track.title + "\u0000" + track.artist
