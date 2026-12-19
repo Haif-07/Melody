@@ -10,7 +10,6 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
-import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +22,7 @@ import org.json.JSONObject
 
 object LocalLibrary {
     private const val CACHE_FILE = "local_library.json"
-    private const val CACHE_VERSION = 2
+    private const val CACHE_VERSION = 4
     private const val UNKNOWN = "未知"
     private const val UNKNOWN_TAG = "<unknown>"
     private const val CUSTOM_FOLDER_MAX_DEPTH = 8
@@ -56,6 +55,8 @@ object LocalLibrary {
         val sampleRateHz: Int,
         val bitDepth: Int,
         val mime: String = "",
+        val tags: BasicTags = BasicTags.EMPTY,
+        val durationMs: Long = 0L,
     )
 
     private val LOSSLESS_EXT = setOf("flac", "wav", "wave", "ape", "aif", "aiff", "alac")
@@ -86,12 +87,29 @@ object LocalLibrary {
 
     private fun readAudioProps(app: Context, uri: Uri): AudioProps {
         val retriever = MediaMetadataRetriever()
-        val props = runCatching {
+        val platform = runCatching {
             retriever.setDataSource(app, uri)
-            extractAudioProps(retriever)
+            extractAudioProps(retriever).copy(
+                tags = BasicTags(
+                    clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)),
+                    clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)),
+                    clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)),
+                    clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)),
+                ),
+                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L,
+            )
         }.getOrDefault(AudioProps(0, 0, 0))
         val _ = runCatching { retriever.release() }
-        return props
+        val tags = LocalFileMetadata.tags(app, uri)
+        return platform.copy(tags = BasicTags(
+            clean(tags.title) ?: platform.tags.title,
+            clean(tags.artist) ?: platform.tags.artist,
+            clean(tags.album) ?: platform.tags.album,
+            clean(tags.albumArtist) ?: platform.tags.albumArtist,
+            tags.trackNumber,
+            tags.discNumber,
+        ))
     }
 
     private fun qualityLabelOf(name: String, props: AudioProps): String {
@@ -120,12 +138,14 @@ object LocalLibrary {
         initScope.launch {
             val loaded = runCatching {
                 val root = JSONObject(file.readText())
-                if (root.optInt("version", 0) != CACHE_VERSION) return@runCatching null
+                val version = root.optInt("version", 0)
+                if (version !in 2..CACHE_VERSION) return@runCatching null
                 val arr = root.optJSONArray("songs") ?: JSONArray()
                 val list = (0 until arr.length()).mapNotNull { i ->
                     arr.optJSONObject(i)?.let { songFromJson(it) }
                         ?.takeIf { song -> song.id.isNotBlank() && song.localUri.isNotBlank() && song.source == "local" }
                         ?.let { song -> restoreLocalFileMetadata(app, song) }
+                        ?.let { song -> if (version < CACHE_VERSION) refreshFileTags(app, song) else song }
                 }
                 root.optLong("savedAt", 0L) to list
             }.getOrNull() ?: return@launch
@@ -134,6 +154,20 @@ object LocalLibrary {
             _lastScanAt.value = loaded.first
             persist(app, loaded.second)
         }
+    }
+
+    private fun refreshFileTags(app: Context, song: Song): Song {
+        val uri = runCatching { Uri.parse(song.localUri) }.getOrNull() ?: return song
+        val props = readAudioProps(app, uri)
+        return song.copy(
+            name = props.tags.title ?: song.name,
+            artists = props.tags.artist?.let(SongText::splitArtists)?.takeIf { it.isNotEmpty() } ?: song.artists,
+            album = props.tags.album ?: song.album,
+            durationMs = props.durationMs.takeIf { it > 0L } ?: song.durationMs,
+            albumArtist = props.tags.albumArtist ?: song.albumArtist,
+            trackNumber = props.tags.trackNumber.takeIf { it > 0 } ?: song.trackNumber,
+            discNumber = props.tags.discNumber.takeIf { it > 0 } ?: song.discNumber,
+        )
     }
 
     private fun restoreLocalFileMetadata(app: Context, song: Song): Song {
@@ -200,6 +234,7 @@ object LocalLibrary {
             }
 
             val list = found.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            CoverLoader.clearMemory()
             _songs.value = list
             _lastScanAt.value = System.currentTimeMillis()
             persist(app, list)
@@ -265,18 +300,18 @@ object LocalLibrary {
             while (c.moveToNext()) {
                 val displayName = if (nameCol >= 0) c.getString(nameCol).orEmpty() else ""
                 if (displayName.isNotEmpty() && !isAudio(displayName)) continue
-                val duration = if (durCol >= 0) c.getLong(durCol) else 0L
-                if (duration <= 0L) continue
-                if (skipShortAudio && duration < minDurationMs) continue
-
                 val id = c.getLong(idCol)
                 val uri = ContentUris.withAppendedId(collection, id)
                 val props = readAudioProps(app, uri)
+                val duration = props.durationMs.takeIf { it > 0L }
+                    ?: if (durCol >= 0) c.getLong(durCol) else 0L
+                if (duration <= 0L) continue
+                if (skipShortAudio && duration < minDurationMs) continue
                 if (isRawTier(props)) continue
-                val title = clean(if (titleCol >= 0) c.getString(titleCol) else null)
+                val title = props.tags.title ?: clean(if (titleCol >= 0) c.getString(titleCol) else null)
                     ?: displayName.substringBeforeLast('.', displayName).ifBlank { "未知歌曲" }
-                val artist = clean(if (artistCol >= 0) c.getString(artistCol) else null)
-                val album = clean(if (albumCol >= 0) c.getString(albumCol) else null)
+                val artist = props.tags.artist ?: clean(if (artistCol >= 0) c.getString(artistCol) else null)
+                val album = props.tags.album ?: clean(if (albumCol >= 0) c.getString(albumCol) else null)
                 val folderRaw = if (folderCol >= 0) c.getString(folderCol).orEmpty() else ""
                 val folderPath = when {
                     folderRaw.isBlank() -> ""
@@ -303,6 +338,9 @@ object LocalLibrary {
                     bitDepth = props.bitDepth,
                     qualityLabel = qualityLabelOf(displayName, props),
                     addedAtMs = if (addedCol >= 0) c.getLong(addedCol) * 1000L else 0L,
+                    albumArtist = props.tags.albumArtist.orEmpty(),
+                    trackNumber = props.tags.trackNumber,
+                    discNumber = props.tags.discNumber,
                 )
                 out.putIfAbsent(identity(song), song)
             }
@@ -377,36 +415,20 @@ object LocalLibrary {
         modifiedMs: Long,
         folderPath: String = "",
     ): Song? {
-        val ext = displayName.substringAfterLast('.', "")
-        val tags = runCatching {
-            app.contentResolver.openInputStream(uri)?.use { input ->
-                LocalTagReader.read(input.readNBytes(512 * 1024), ext)
-            }
-        }.getOrNull()
-
-        var duration = 0L
-        var props = AudioProps(0, 0, 0)
-        val retriever = MediaMetadataRetriever()
-        val _ = runCatching {
-            retriever.setDataSource(app, uri)
-            duration = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
-            props = extractAudioProps(retriever)
-        }
-        val _ = runCatching { retriever.release() }
+        val props = readAudioProps(app, uri)
+        val tags = props.tags
         if (isRawTier(props)) return null
 
         val uriText = uri.toString()
         return Song(
             id = "local:$uriText",
-            name = clean(tags?.title)
+            name = clean(tags.title)
                 ?: displayName.substringBeforeLast('.', displayName).ifBlank { "未知歌曲" },
-            artists = SongText.splitArtists(clean(tags?.artist).orEmpty()).ifEmpty { listOf(UNKNOWN) },
-            album = clean(tags?.album) ?: UNKNOWN,
+            artists = SongText.splitArtists(clean(tags.artist).orEmpty()).ifEmpty { listOf(UNKNOWN) },
+            album = clean(tags.album) ?: UNKNOWN,
             picId = "",
             lyricId = "",
-            durationMs = duration,
+            durationMs = props.durationMs,
             source = "local",
             cover = LocalArtwork.uriFor(uriText),
             localUri = uriText,
@@ -417,6 +439,9 @@ object LocalLibrary {
             bitDepth = props.bitDepth,
             qualityLabel = qualityLabelOf(displayName, props),
             addedAtMs = modifiedMs,
+            albumArtist = tags.albumArtist.orEmpty(),
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber,
         )
     }
 
@@ -445,29 +470,19 @@ object LocalLibrary {
     }.getOrNull()
 
     private fun buildFromFile(app: Context, file: File): Song? {
-        val tags = runCatching { LocalTagReader.readFile(file) }.getOrNull()
-        var duration = 0L
-        var props = AudioProps(0, 0, 0)
-        val retriever = MediaMetadataRetriever()
-        val _ = runCatching {
-            retriever.setDataSource(file.absolutePath)
-            duration = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
-            props = extractAudioProps(retriever)
-        }
-        val _ = runCatching { retriever.release() }
+        val props = readAudioProps(app, Uri.fromFile(file))
+        val tags = props.tags
         if (isRawTier(props)) return null
         val uriText = Uri.fromFile(file).toString()
         return Song(
             id = "local:$uriText",
-            name = clean(tags?.title)
+            name = clean(tags.title)
                 ?: file.name.substringBeforeLast('.', file.name).ifBlank { "未知歌曲" },
-            artists = SongText.splitArtists(clean(tags?.artist).orEmpty()).ifEmpty { listOf(UNKNOWN) },
-            album = clean(tags?.album) ?: UNKNOWN,
+            artists = SongText.splitArtists(clean(tags.artist).orEmpty()).ifEmpty { listOf(UNKNOWN) },
+            album = clean(tags.album) ?: UNKNOWN,
             picId = "",
             lyricId = "",
-            durationMs = duration,
+            durationMs = props.durationMs,
             source = "local",
             cover = LocalArtwork.uriFor(uriText),
             localUri = uriText,
@@ -477,6 +492,9 @@ object LocalLibrary {
             bitDepth = props.bitDepth,
             qualityLabel = qualityLabelOf(file.name, props),
             addedAtMs = file.lastModified(),
+            albumArtist = tags.albumArtist.orEmpty(),
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber,
         )
     }
 
@@ -493,65 +511,6 @@ object LocalLibrary {
                 target.delete()
                 temp.renameTo(target)
             }
-        }
-    }
-}
-
-internal object LocalArtwork {
-    private const val PREFIX = "localart:"
-    private const val DIR = "local_art"
-    private const val MAX_FILES = 512
-    private const val MAX_BYTES = 96L * 1024 * 1024
-
-    fun uriFor(localUri: String): String =
-        if (localUri.isBlank()) "" else PREFIX + Uri.encode(localUri)
-
-    fun isLocalArt(url: String): Boolean = url.startsWith(PREFIX)
-
-    fun read(context: Context, url: String): ByteArray? {
-        val localUri = Uri.decode(url.removePrefix(PREFIX))
-        if (localUri.isBlank()) return null
-        val dir = File(context.cacheDir, DIR).apply { if (!exists()) mkdirs() }
-        val target = File(dir, digest(localUri) + ".img")
-        if (target.isFile && target.length() > 0L) {
-            val _ = runCatching { target.setLastModified(System.currentTimeMillis()) }
-            return runCatching { target.readBytes() }.getOrNull()
-        }
-        val bytes = extract(context, localUri) ?: return null
-        val _ = runCatching { target.writeBytes(bytes) }
-        prune(dir)
-        return bytes
-    }
-
-    private fun digest(key: String): String =
-        MessageDigest.getInstance("MD5").digest(key.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
-    private fun extract(context: Context, localUri: String): ByteArray? = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            val parsed = Uri.parse(localUri)
-            when {
-                parsed.scheme.isNullOrBlank() -> retriever.setDataSource(localUri)
-                parsed.scheme.equals("file", ignoreCase = true) ->
-                    retriever.setDataSource(parsed.path.orEmpty())
-                else -> retriever.setDataSource(context, parsed)
-            }
-            retriever.embeddedPicture
-        } finally {
-            val _ = runCatching { retriever.release() }
-        }
-    }.getOrNull()?.takeIf { it.size in 1024..(8 * 1024 * 1024) }
-
-    private fun prune(dir: File) {
-        val files = dir.listFiles()?.sortedBy { it.lastModified() } ?: return
-        var total = files.sumOf { it.length() }
-        var count = files.size
-        for (file in files) {
-            if (count <= MAX_FILES && total <= MAX_BYTES) break
-            total -= file.length()
-            count--
-            val _ = runCatching { file.delete() }
         }
     }
 }

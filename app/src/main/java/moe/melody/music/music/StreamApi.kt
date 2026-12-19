@@ -10,6 +10,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -1512,7 +1513,28 @@ object StreamApi {
         return base + "@lyrico" + override.lyric.hashCode()
     }
 
-    fun cachedLyric(song: Song): LyricResult? = lyricOverrideOf(song) ?: lyricCache[lyricTag(song)]
+    // Local lyrics must be checked against the file before an imported/online override.
+    fun cachedLyric(song: Song): LyricResult? =
+        if (song.isLocal && !song.isCloud) null else lyricOverrideOf(song) ?: lyricCache[lyricTag(song)]
+
+    private val localLyricLoads = ConcurrentHashMap<String, CompletableDeferred<LyricResult?>>()
+
+    suspend fun localLyric(song: Song): LyricResult? = withContext(Dispatchers.IO) {
+        if (!song.isLocal || song.isCloud) return@withContext null
+        val key = song.localUri
+        val pending = CompletableDeferred<LyricResult?>()
+        localLyricLoads.putIfAbsent(key, pending)?.let { return@withContext it.await() }
+        try {
+            val result = runCatching { LocalLyrics.read(MelodyApp.instance, song) }.getOrNull() ?: lyricOverrideOf(song)
+            pending.complete(result)
+            result
+        } catch (failure: Throwable) {
+            pending.completeExceptionally(failure)
+            throw failure
+        } finally {
+            localLyricLoads.remove(key, pending)
+        }
+    }
 
     fun setLyricOverride(song: Song, result: LyricResult) {
         if (song.id.isBlank() || result.lyric.isBlank()) return

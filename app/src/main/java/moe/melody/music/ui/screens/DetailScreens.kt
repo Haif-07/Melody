@@ -1663,6 +1663,7 @@ fun AlbumScreen(
     librarySongs: List<Song> = emptyList(),
     collectedAlbum: SavedAlbum? = null,
     initialCover: String = "",
+    localOnly: Boolean = false,
     onBack: () -> Unit,
     backdrop: LayerBackdrop,
     onPlay: (List<Song>, Int) -> Unit,
@@ -1675,8 +1676,13 @@ fun AlbumScreen(
     val sourceAlbum = remember(collectedAlbum?.key) {
         savedAlbums.firstOrNull { it.key == collectedAlbum?.key } ?: collectedAlbum
     }
-    val effectivePluginId = remember(pluginId, sourceAlbum) {
-        sourceAlbum?.pluginId ?: pluginId.ifBlank { StreamApi.activePlugin()?.id.orEmpty() }
+    val localCollection = localOnly || sourceAlbum?.key?.startsWith("local:") == true ||
+        (sourceAlbum?.songs ?: librarySongs).let { it.isNotEmpty() && it.all { song -> song.isLocal && !song.isCloud } }
+    val cloudCollection = sourceAlbum?.key?.startsWith("cloud:") == true ||
+        (sourceAlbum?.songs ?: librarySongs).let { it.isNotEmpty() && it.all(Song::isCloud) }
+    val fileCollection = localCollection || cloudCollection
+    val effectivePluginId = remember(pluginId, sourceAlbum, localCollection, cloudCollection) {
+        if (localCollection) "local" else if (cloudCollection) "cloud" else sourceAlbum?.pluginId ?: pluginId.ifBlank { StreamApi.activePlugin()?.id.orEmpty() }
     }
     var songs by remember { mutableStateOf(sourceAlbum?.songs ?: librarySongs) }
     var loading by remember { mutableStateOf(sourceAlbum?.songs.isNullOrEmpty() && librarySongs.isEmpty()) }
@@ -1689,6 +1695,13 @@ fun AlbumScreen(
     var description by remember { mutableStateOf(sourceAlbum?.description.orEmpty()) }
     var showAlbumInfo by remember { mutableStateOf(false) }
     LaunchedEffect(albumId, albumMid, effectivePluginId, albumName, artistName, librarySongs, sourceAlbum) {
+        if (fileCollection) {
+            songs = sourceAlbum?.songs ?: librarySongs
+            cover = songs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }?.ifBlank { null }
+                ?: initialCover.ifBlank { null }
+            loading = false
+            return@LaunchedEffect
+        }
         if (sourceAlbum != null && sourceAlbum.songs.isNotEmpty()) {
             loading = false
             return@LaunchedEffect
@@ -1712,9 +1725,13 @@ fun AlbumScreen(
         }
         loading = false
     }
-    val candidateKey = sourceAlbum?.key ?: savedAlbumKey(resolvedAlbumId, resolvedAlbumMid, albumTitle, albumArtist, effectivePluginId)
+    val candidateKey = remember(sourceAlbum?.key, fileCollection, cloudCollection, songs, albumTitle, albumArtist,
+        resolvedAlbumId, resolvedAlbumMid, effectivePluginId) { sourceAlbum?.key ?: if (fileCollection) {
+        (if (cloudCollection) "cloud:" else "local:") + (songs.firstOrNull()?.let { moe.melody.music.music.LibraryCollections.albumFor(it, songs).key }
+            ?: "$albumTitle\u0000$albumArtist")
+    } else savedAlbumKey(resolvedAlbumId, resolvedAlbumMid, albumTitle, albumArtist, effectivePluginId) }
     val storedAlbum = savedAlbums.firstOrNull {
-        it.key == candidateKey || (it.pluginId == effectivePluginId &&
+        it.key == candidateKey || (!fileCollection && it.pluginId == effectivePluginId &&
             (it.albumId.isBlank() || resolvedAlbumId.isBlank()) &&
             it.name.equals(albumTitle, ignoreCase = true) && it.artist.equals(albumArtist, ignoreCase = true))
     }

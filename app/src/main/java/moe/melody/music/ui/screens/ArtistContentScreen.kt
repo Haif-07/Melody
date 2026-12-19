@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import moe.melody.music.music.LibraryCollections
 import moe.melody.music.music.Song
 import moe.melody.music.music.StreamApi
 import moe.melody.music.ui.components.EmptyHint
@@ -45,12 +46,14 @@ internal fun ArtistContentScreen(
     initialSongs: List<Song>,
     initialAlbums: List<StreamApi.ArtistAlbum>,
     initialHasMore: Boolean,
+    librarySongs: List<Song>? = null,
     onBack: () -> Unit,
     backdrop: LayerBackdrop,
     onPlay: (List<Song>, Int) -> Unit,
     onMore: (Song) -> Unit,
     onOpenAlbum: (StreamApi.ArtistAlbum) -> Unit,
 ) {
+    val fileAlbums = remember(librarySongs) { librarySongs?.let(LibraryCollections::albums).orEmpty() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val columns = songColumns()
@@ -60,7 +63,7 @@ internal fun ArtistContentScreen(
     var resolvedId by remember { mutableStateOf(artistId) }
     var page by remember { mutableIntStateOf(1) }
     var hasMore by remember { mutableStateOf(initialHasMore) }
-    var loading by remember { mutableStateOf(if (showAlbums) initialAlbums.isEmpty() else initialSongs.isEmpty()) }
+    var loading by remember { mutableStateOf(librarySongs == null && (if (showAlbums) initialAlbums.isEmpty() else initialSongs.isEmpty())) }
     var loadingMore by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
@@ -92,7 +95,7 @@ internal fun ArtistContentScreen(
     }
 
     fun loadMore() {
-        if (loading || loadingMore || !hasMore) return
+        if (librarySongs != null || loading || loadingMore || !hasMore) return
         loadingMore = true
         failed = false
         scope.launch {
@@ -128,7 +131,7 @@ internal fun ArtistContentScreen(
         }.collect { if (it) loadMore() }
     }
 
-    DetailPage(title = if (showAlbums) "专辑" else "热门歌曲", onBack = onBack, backdrop = backdrop,
+    DetailPage(title = if (showAlbums) "专辑" else if (librarySongs != null) "歌曲" else "热门歌曲", onBack = onBack, backdrop = backdrop,
         listState = listState, header = {}) {
         if (showAlbums) {
             itemsIndexed(albums.chunked(albumColumns), key = { _, row -> "${row.first().id}\u0000${row.first().name}" }) { _, row ->
@@ -136,7 +139,8 @@ internal fun ArtistContentScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { album ->
                         AlbumGridCell(album, onClick = { onOpenAlbum(album) }, modifier = Modifier.weight(1f),
-                            destination = MusicContainerDestination.Album(album.name, artistName, album.id, pluginId, album.mid, cover = album.cover))
+                            destination = fileAlbums.firstOrNull { it.key == album.id }?.destination(album.cover)
+                                ?: MusicContainerDestination.Album(album.name, artistName, album.id, pluginId, album.mid, cover = album.cover))
                     }
                     repeat(albumColumns - row.size) { Spacer(Modifier.weight(1f)) }
                 }

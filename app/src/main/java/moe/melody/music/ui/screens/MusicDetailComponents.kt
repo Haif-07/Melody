@@ -78,6 +78,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
+import top.yukonga.miuix.kmp.icon.symbol.OverseasMusic
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Info
@@ -166,7 +168,8 @@ internal fun MusicHeroHeader(
                 ),
             ) {
                 NetCover(cover, modifier = Modifier.fillMaxSize(), corner = 0.dp, maxSize = CoverSize.LARGE.decode,
-                    pinned = true, placeholder = !artistMode, fadeIn = artistMode,
+                    pinned = true, placeholder = true, fadeIn = artistMode,
+                    placeholderIcon = (if (artistMode) MiuixIcons.Symbol.ContactsCircle else MiuixIcons.Symbol.OverseasMusic).toImageVector(),
                     fallbackUrl = LocalMusicContainerPreviewCover.current)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Transparent, 0.44f to Color.Transparent,

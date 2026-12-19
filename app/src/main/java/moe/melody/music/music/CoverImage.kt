@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -207,7 +208,12 @@ object CoverLoader {
         if (LocalArtwork.isLocalArt(url) || url.startsWith("file://") ||
             url.startsWith("content://") || url.startsWith("/")
         ) {
-            return decodeLocal(url, maxSize, foreground)
+            val local = decodeLocal(url, maxSize, foreground)
+            if (local != null) return local
+            val fallback = if (LocalArtwork.isLocalArt(url)) LocalArtwork.fallbackOf(url) else ""
+            return if (fallback.isNotBlank() && !LocalArtwork.isLocalArt(fallback)) {
+                readDisk(fallback, maxSize, foreground) ?: download(fallback, fallback, maxSize, foreground)
+            } else null
         }
         val headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 14)")
         val bytes = HttpClient.imageBytes(url, headers) ?: return null
@@ -275,14 +281,20 @@ object CoverLoader {
                 else -> java.io.File(url).readBytes()
             }
         }.getOrNull() ?: return null
-        return decodeLimited(bytes, maxSize, foreground)
+        val decoded = decodeLimited(bytes, maxSize, foreground)
+        if (decoded != null || !LocalArtwork.isLocalArt(url)) return decoded
+        val refreshed = LocalArtwork.read(moe.melody.music.MelodyApp.instance, url, refresh = true)
+            ?: return null
+        return decodeLimited(refreshed, maxSize, foreground)
     }
 
     private fun decodeBytes(bytes: ByteArray, maxSize: Int): ImageBitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= maxSize) sample *= 2
+        val dimension = maxOf(bounds.outWidth, bounds.outHeight)
+        val targetSize = maxSize.coerceAtLeast(1)
+        while (dimension / (sample * 2) >= targetSize) sample *= 2
         val bmp = BitmapFactory.decodeByteArray(
             bytes, 0, bytes.size,
             BitmapFactory.Options().apply {
@@ -313,6 +325,7 @@ fun NetCover(
     placeholder: Boolean = true,
     fallbackUrl: String? = null,
     fadeIn: Boolean = true,
+    placeholderIcon: ImageVector = MiuixIcons.Symbol.OverseasMusic.toImageVector(),
 ) {
     val radius = corner ?: rememberSetting { it.coverCornerRadius }.dp
 
@@ -363,7 +376,7 @@ fun NetCover(
     ) {
         if (placeholder) {
             Icon(
-                imageVector = MiuixIcons.Symbol.OverseasMusic.toImageVector(),
+                imageVector = placeholderIcon,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize(0.46f)
@@ -383,3 +396,4 @@ fun NetCover(
         }
     }
 }
+

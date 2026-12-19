@@ -7,6 +7,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.melody.music.music.HiddenLibrary
 import moe.melody.music.music.LocalLibrary
+import moe.melody.music.music.LibraryAlbum
+import moe.melody.music.music.LibraryArtist
+import moe.melody.music.music.LibraryCollections
+import moe.melody.music.music.LibraryDisplayMode
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.MusicSettings
 import moe.melody.music.music.Song
@@ -143,6 +150,10 @@ fun LibraryScreen(
     selectedTab: Int = 0,
     localSortKey: LibrarySortKey = LibrarySortKey.TITLE,
     localSortDescending: Boolean = false,
+    localDisplayMode: LibraryDisplayMode = LibraryDisplayMode.SONGS,
+    onOpenLibraryAlbum: (LibraryAlbum) -> Unit = {},
+    onOpenLibraryArtist: (LibraryArtist) -> Unit = {},
+    cloudDisplayMode: LibraryDisplayMode = LibraryDisplayMode.SONGS,
     cloudSortKey: LibrarySortKey = LibrarySortKey.TITLE,
     cloudSortDescending: Boolean = false,
     topInset: Dp = 0.dp,
@@ -264,6 +275,26 @@ fun LibraryScreen(
     }
     val sortedLocalSongs = localIndex.songs
     val sortedCloudSongs = cloudIndex.songs
+    val localAlbums = remember(visibleLocalSongs, localDisplayMode, localSortKey, localSortDescending) {
+        if (localDisplayMode == LibraryDisplayMode.ALBUMS) {
+            LibraryCollections.albums(visibleLocalSongs).sortedLibraryAlbums(localSortKey, localSortDescending)
+        } else emptyList()
+    }
+    val localArtists = remember(visibleLocalSongs, localDisplayMode, localSortKey, localSortDescending) {
+        if (localDisplayMode == LibraryDisplayMode.ARTISTS) {
+            LibraryCollections.artists(visibleLocalSongs).sortedLibraryArtists(localSortKey, localSortDescending)
+        } else emptyList()
+    }
+    val cloudAlbums = remember(visibleCloudSongs, cloudDisplayMode, cloudSortKey, cloudSortDescending) {
+        if (cloudDisplayMode == LibraryDisplayMode.ALBUMS)
+            LibraryCollections.albums(visibleCloudSongs).sortedLibraryAlbums(cloudSortKey, cloudSortDescending)
+        else emptyList()
+    }
+    val cloudArtists = remember(visibleCloudSongs, cloudDisplayMode, cloudSortKey, cloudSortDescending) {
+        if (cloudDisplayMode == LibraryDisplayMode.ARTISTS)
+            LibraryCollections.artists(visibleCloudSongs).sortedLibraryArtists(cloudSortKey, cloudSortDescending)
+        else emptyList()
+    }
     val songs = when (tab) {
         0 -> sortedLocalSongs
         1 -> sortedCloudSongs
@@ -444,10 +475,14 @@ fun LibraryScreen(
                 1 -> cloudIndex
                 else -> null
             }
+            val pageDisplayMode = if (page == 1) cloudDisplayMode else localDisplayMode
+            val pageAlbums = if (page == 1) cloudAlbums else localAlbums
+            val pageArtists = if (page == 1) cloudArtists else localArtists
             val pageSortKey = if (page == 1) cloudSortKey else localSortKey
             val pageSortDescending = if (page == 1) cloudSortDescending else localSortDescending
 
             val showAlphabetIndex = page <= 1 &&
+                pageDisplayMode == LibraryDisplayMode.SONGS &&
                 libraryColumns == 1 &&
                 pageSortKey.hasAlphabetSections &&
                 pageSongs.isNotEmpty() &&
@@ -464,8 +499,8 @@ fun LibraryScreen(
 
             val rows = if (pageSongs.isNotEmpty()) pageSongs else visibleSongs
             val listSignature = when (page) {
-                0 -> "local-${localSortKey.ordinal}-$localSortDescending"
-                1 -> "cloud-${cloudSortKey.ordinal}-$cloudSortDescending"
+                0 -> "local-${localDisplayMode.name}-${localSortKey.ordinal}-$localSortDescending"
+                1 -> "cloud-${cloudDisplayMode.name}-${cloudSortKey.ordinal}-$cloudSortDescending"
                 else -> "folders"
             }
 
@@ -504,6 +539,23 @@ fun LibraryScreen(
                                     onOpenFolder = onOpenFolder,
                                     onLongPressFolder = { hideFolderTarget = it },
                                 )
+                            } else if (pageDisplayMode == LibraryDisplayMode.ALBUMS) {
+                                itemsIndexed(pageAlbums.chunked(2), key = { _, row -> row.first().key }) { _, row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    ) {
+                                        row.forEach { album ->
+                                            LibraryAlbumGridCell(album, onClick = { onOpenLibraryAlbum(album) },
+                                                modifier = Modifier.weight(1f))
+                                        }
+                                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            } else if (pageDisplayMode == LibraryDisplayMode.ARTISTS) {
+                                itemsIndexed(pageArtists, key = { _, artist -> artist.name }) { _, artist ->
+                                    LibraryArtistRow(artist) { onOpenLibraryArtist(artist) }
+                                }
                             } else {
                                 libraryPage(
                                     page = page,

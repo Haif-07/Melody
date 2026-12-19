@@ -86,6 +86,7 @@ import moe.melody.music.music.FollowedArtist
 import moe.melody.music.music.LocalRailContentInset
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.NetCover
+import moe.melody.music.music.LibraryCollections
 import moe.melody.music.music.Song
 import moe.melody.music.music.WallpaperBackground
 import moe.melody.music.music.StreamApi
@@ -150,6 +151,7 @@ fun ArtistScreen(
     artistName: String,
     artistId: String = "",
     pluginId: String = "",
+    librarySongs: List<Song>? = null,
     onBack: () -> Unit,
     backdrop: LayerBackdrop,
     onPlay: (List<Song>, Int) -> Unit,
@@ -159,6 +161,10 @@ fun ArtistScreen(
     onOpenSongs: (String, List<Song>, Boolean) -> Unit,
     onOpenAlbums: (String, List<StreamApi.ArtistAlbum>, Boolean) -> Unit,
 ) {
+    val fileAlbums = remember(librarySongs) { librarySongs?.let(LibraryCollections::albums).orEmpty() }
+    fun albumDestination(album: StreamApi.ArtistAlbum): MusicContainerDestination.Album =
+        fileAlbums.firstOrNull { it.key == album.id }?.destination(album.cover)
+            ?: MusicContainerDestination.Album(album.name, artistName, album.id, pluginId, album.mid, cover = album.cover)
     val columns = songColumns()
     val haptic = LocalHapticFeedback.current
     val followedArtists by MusicLibrary.followedArtists.collectAsState()
@@ -182,7 +188,7 @@ fun ArtistScreen(
     val songListState = rememberLazyListState()
     var showInfo by remember { mutableStateOf(false) }
 
-    LaunchedEffect(artistName, artistId, pluginId) {
+    LaunchedEffect(artistName, artistId, pluginId, librarySongs, fileAlbums) {
         loading = true
         albumLoading = true
         songs = emptyList()
@@ -194,6 +200,24 @@ fun ArtistScreen(
         infoBrief = ""
         songTotal = 0
         albumTotal = 0
+
+        if (librarySongs != null) {
+            songs = librarySongs
+            albums = fileAlbums.map { album ->
+                StreamApi.ArtistAlbum(id = album.key, name = album.name,
+                    cover = album.songs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.MEDIUM.request) }.orEmpty(),
+                    year = "", size = album.songs.size, artist = album.artist)
+            }
+            songTotal = songs.size
+            albumTotal = albums.size
+            artistPic = followedArtists.firstOrNull { it.name.equals(artistName, ignoreCase = true) }?.avatar.orEmpty()
+            resolvedId = artistId
+            hasMoreSongs = false
+            hasMoreAlbums = false
+            loading = false
+            albumLoading = false
+            return@LaunchedEffect
+        }
 
         val info = runCatching { StreamApi.artistInfo(artistId, artistName, pluginId) }.getOrNull()
         val id = info?.id ?: artistId
@@ -261,11 +285,12 @@ fun ArtistScreen(
                             if (pending || albums.isEmpty()) ArtistFeaturedAlbumSkeleton()
                             else albums.firstOrNull()?.let { album ->
                                 ArtistFeaturedAlbumCard(album, artistName, pluginId,
-                                    onClick = { onOpenAlbum(album.name, album.id, album.mid) })
+                                    onClick = { onOpenAlbum(album.name, album.id, album.mid) },
+                                    destination = albumDestination(album))
                             }
                         }
                     }
-                    ProfilePlaylistsHeading(title = "热门歌曲", startPadding = ArtistTitleInset, endPadding = ArtistTitleInset,
+                    ProfilePlaylistsHeading(title = if (librarySongs != null) "歌曲" else "热门歌曲", startPadding = ArtistTitleInset, endPadding = ArtistTitleInset,
                         modifier = Modifier.padding(top = ArtistSectionGap),
                         onClick = { onOpenSongs(resolvedId, songs, hasMoreSongs || loading) })
                 }
@@ -293,7 +318,7 @@ fun ArtistScreen(
                         LazyRow(contentPadding = PaddingValues(horizontal = ArtistContentInset), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(albums.take(6), key = { "${it.id}\u0000${it.name}" }) { album ->
                                 AlbumGridCell(album, onClick = { onOpenAlbum(album.name, album.id, album.mid) }, modifier = Modifier.width(156.dp),
-                                    destination = MusicContainerDestination.Album(album.name, artistName, album.id, pluginId, album.mid, cover = album.cover))
+                                    destination = albumDestination(album))
                             }
                         }
                     }
@@ -309,13 +334,17 @@ private fun AnimatedContentTransitionScope<Boolean>.artistSectionTransition() =
         .using(SizeTransform(sizeAnimationSpec = { _, _ -> tween(280, easing = FastOutSlowInEasing) }))
 
 @Composable
-private fun ArtistFeaturedAlbumCard(album: StreamApi.ArtistAlbum, artistName: String, pluginId: String, onClick: () -> Unit) {
+private fun ArtistFeaturedAlbumCard(
+    album: StreamApi.ArtistAlbum, artistName: String, pluginId: String, onClick: () -> Unit,
+    destination: MusicContainerDestination.Album = MusicContainerDestination.Album(
+        album.name, artistName, album.id, pluginId, album.mid, cover = album.cover),
+) {
     val colors = MiuixTheme.colorScheme
     val shape = rememberSquircleShape(24.dp)
     Card(cornerRadius = 24.dp, insideMargin = PaddingValues(14.dp), colors = cardGlassColors(),
         modifier = Modifier.fillMaxWidth().padding(horizontal = ArtistContentInset)
             .musicContainerSource(
-                MusicContainerDestination.Album(album.name, artistName, album.id, pluginId, album.mid, cover = album.cover),
+                destination,
                 sourceKey = "artist-featured:${album.id}:${album.mid}:${album.name}",
                 cornerRadius = 24.dp, shape = shape, previewCover = album.cover.ifBlank { null },
             ).cardGlass(shape).clip(shape).clickable(onClick = onClick)) {

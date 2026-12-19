@@ -4,7 +4,10 @@ import java.io.File
 import java.io.FileInputStream
 import kotlin.math.min
 
-data class BasicTags(val title: String?, val artist: String?, val album: String?) {
+data class BasicTags(
+    val title: String?, val artist: String?, val album: String?,
+    val albumArtist: String? = null, val trackNumber: Int = 0, val discNumber: Int = 0,
+) {
     companion object {
         val EMPTY = BasicTags(null, null, null)
     }

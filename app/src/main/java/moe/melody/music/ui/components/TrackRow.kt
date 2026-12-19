@@ -132,7 +132,7 @@ fun TrackRow(
     showMoreButton: Boolean = true,
 
     showTrackDuration: Boolean = true,
-    coverCorner: Dp = TrackCoverSize / 2,
+    coverCorner: Dp = if (song.isLocal && !song.isCloud) 8.dp else TrackCoverSize / 2,
 ) {
     val scheme = MiuixTheme.colorScheme
 

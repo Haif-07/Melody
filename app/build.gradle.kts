@@ -21,8 +21,8 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 81
-        versionName = (findProperty("appVersionName") as String?) ?: "2.6.10"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 82
+        versionName = (findProperty("appVersionName") as String?) ?: "2.6.11"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -158,6 +158,8 @@ dependencies {
     implementation("androidx.media3:media3-database:1.11.0")
 
     implementation("androidx.documentfile:documentfile:1.0.1")
+
+    implementation("io.github.kyant0:taglib:1.0.6")
 
     implementation(libs.okhttp3)
 

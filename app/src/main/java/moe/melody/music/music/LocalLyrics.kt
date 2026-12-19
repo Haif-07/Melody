@@ -6,6 +6,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.extractor.metadata.id3.BinaryFrame
+import androidx.media3.extractor.metadata.id3.Id3Decoder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -29,7 +35,7 @@ object LocalLyrics {
     fun read(context: Context, song: Song): LyricResult? {
         if (!song.isLocal) return null
         val app = context.applicationContext
-        val raw = readRaw(app, song.localUri)
+        val raw = runCatching { readRaw(app, song.localUri) }.getOrNull()
         if (raw != null) return split(raw)
         return readSidecar(app, song)
     }
@@ -65,13 +71,24 @@ object LocalLyrics {
     }
 
     private fun readRaw(app: Context, uriText: String): String? {
+        val properties = LocalFileMetadata.properties(app, Uri.parse(uriText))
+        val embedded = LocalFileMetadata.lyricCandidates(properties).firstOrNull()
+        if (embedded != null) {
+            val translation = LocalFileMetadata.lyricCandidates(properties, translation = true).firstOrNull()
+            return if (translation != null && !embedded.contains(TLYRIC_DELIMITER)) {
+                embedded + TLYRIC_DELIMITER + translation
+            } else embedded
+        }
         val bytes = runCatching { openHead(app, uriText) }.getOrNull() ?: return null
         if (bytes.size < 10) return null
         return parseId3(bytes) ?: parseFlac(bytes)
     }
 
     private fun readSidecar(app: Context, song: Song): LyricResult? {
-        val location = audioLocation(app, song.localUri) ?: return null
+        val location = audioLocation(app, song.localUri) ?: runCatching {
+            app.contentResolver.query(Uri.parse(song.localUri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) to song.folderPath else null }
+        }.getOrNull() ?: return null
         val (fileName, folderPath) = location
         if (fileName.any { it == '/' || it == '\\' }) return null
         val stem = fileName.substringBeforeLast('.', fileName).takeIf(String::isNotBlank)
@@ -79,7 +96,10 @@ object LocalLyrics {
         val mainNames = listOf("$stem.lrc", "$stem.ttml")
         val translationNames = listOf("${stem}_trans.lrc", "$stem.trans.lrc", "$stem.zh.lrc")
         val candidateNames = (mainNames + translationNames).distinct()
-        val indexedUris by lazy { querySidecarUris(app, song.localUri, folderPath, candidateNames) }
+        val indexedUris by lazy {
+            querySidecarUris(app, song.localUri, folderPath, candidateNames) +
+                queryDocumentSidecars(app, song.localUri, candidateNames)
+        }
         for (name in mainNames) {
             val main = readSidecarText(app, folderPath, indexedUris[name], name) ?: continue
             val translation = translationNames.firstNotNullOfOrNull { transName ->
@@ -89,6 +109,27 @@ object LocalLyrics {
         }
         return null
     }
+
+    private fun queryDocumentSidecars(app: Context, uriText: String, names: List<String>): Map<String, Uri> =
+        runCatching {
+            val uri = Uri.parse(uriText)
+            if (!DocumentsContract.isTreeUri(uri)) return@runCatching emptyMap()
+            val documentId = DocumentsContract.getDocumentId(uri)
+            if ('/' !in documentId) return@runCatching emptyMap()
+            val parentId = documentId.substringBeforeLast('/')
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, parentId)
+            app.contentResolver.query(children, arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ), null, null, null)?.use { cursor ->
+                buildMap {
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(1)
+                        if (name in names) put(name, DocumentsContract.buildDocumentUriUsingTree(uri, cursor.getString(0)))
+                    }
+                }
+            }.orEmpty()
+        }.getOrDefault(emptyMap())
 
     private fun readSidecarText(app: Context, folderPath: String?, uri: Uri?, name: String): String? = try {
         readDirectSidecar(folderPath, name) ?: uri?.let { readUriText(app, it) }
@@ -269,28 +310,17 @@ object LocalLyrics {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun parseId3(b: ByteArray): String? {
-        if (b.size < 10 || b[0] != 'I'.code.toByte() || b[1] != 'D'.code.toByte() ||
-            b[2] != '3'.code.toByte()
-        ) return null
-        val version = b[3].toInt() and 0xFF
-        val tagSize = syncSafe(b[6], b[7], b[8], b[9])
-        if (tagSize <= 0) return null
-        val end = minOf(10 + tagSize, b.size)
-        var pos = 10
-        while (pos + 10 <= end) {
-            val id = String(b, pos, 4, Charsets.US_ASCII)
-            val frameSize = if (version >= 4) {
-                syncSafe(b[pos + 4], b[pos + 5], b[pos + 6], b[pos + 7])
-            } else {
-                be32(b, pos + 4)
+        val metadata = Id3Decoder { version, a, c, d, e ->
+            if (version == 2) a == 'U'.code && c == 'L'.code && d == 'T'.code
+            else a == 'U'.code && c == 'S'.code && d == 'L'.code && e == 'T'.code
+        }.decode(b, b.size) ?: return null
+        for (index in 0 until metadata.length()) {
+            val frame = metadata[index] as? BinaryFrame ?: continue
+            if (frame.id == "USLT" || frame.id == "ULT") {
+                decodeUslt(frame.data, 0, frame.data.size)?.let { return it }
             }
-            if (frameSize <= 0 || pos + 10 + frameSize > end) break
-            val dataOff = pos + 10
-            if (id == "USLT") {
-                decodeUslt(b, dataOff, frameSize)?.let { return it }
-            }
-            pos += 10 + frameSize
         }
         return null
     }
@@ -373,18 +403,6 @@ object LocalLyrics {
         }
         return lyrics?.trim()?.takeIf { it.isNotBlank() }
     }
-
-    private fun syncSafe(a: Byte, b: Byte, c: Byte, d: Byte): Int =
-        ((a.toInt() and 0x7F) shl 21) or
-            ((b.toInt() and 0x7F) shl 14) or
-            ((c.toInt() and 0x7F) shl 7) or
-            (d.toInt() and 0x7F)
-
-    private fun be32(b: ByteArray, off: Int): Int =
-        ((b[off].toInt() and 0xFF) shl 24) or
-            ((b[off + 1].toInt() and 0xFF) shl 16) or
-            ((b[off + 2].toInt() and 0xFF) shl 8) or
-            (b[off + 3].toInt() and 0xFF)
 
     private fun le32(b: ByteArray, off: Int): Int =
         (b[off].toInt() and 0xFF) or

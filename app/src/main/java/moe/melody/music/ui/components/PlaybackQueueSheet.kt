@@ -78,7 +78,8 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import androidx.compose.ui.res.vectorResource
+import moe.melody.music.R
 import top.yukonga.miuix.kmp.icon.symbol.Forward
 import top.yukonga.miuix.kmp.icon.symbol.Playlist
 import top.yukonga.miuix.kmp.icon.symbol.Redo
@@ -259,7 +260,7 @@ fun PlaybackQueueSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (selectedTab == 0) {
-                        TopBarGlassAction(imageVector = MiuixIcons.Symbol.DigitalStatistics.toTopBarVector(),
+                        TopBarGlassAction(imageVector = ImageVector.vectorResource(R.drawable.ic_locate_current_track),
                             description = "定位当前歌曲",
                             enabled = uiState.index in uiState.queue.indices,
                             onClick = {

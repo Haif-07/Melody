@@ -1120,13 +1120,13 @@ object PlaybackController {
             }
 
             lyricLoadJob = launchPlayback {
-                val result = StreamApi.cachedLyric(song) ?: withContext(Dispatchers.IO) {
-                    if (song.isLocal) {
-                        LocalLyrics.read(MelodyApp.instance, song)
-                    } else {
+                val result = if (song.isLocal && !song.isCloud) {
+                    StreamApi.localLyric(song)
+                } else {
+                    StreamApi.cachedLyric(song) ?: withContext(Dispatchers.IO) {
                         CloudTags.lyric(MelodyApp.instance, song.remotePath)
-                    }
-                }?.also { StreamApi.cacheLyric(song, it) }
+                    }?.also { StreamApi.cacheLyric(song, it) }
+                }
                 liveLyricLines = result?.let {
                     buildLyrics(
                         it.lyric,

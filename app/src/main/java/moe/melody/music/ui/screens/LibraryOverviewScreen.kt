@@ -345,6 +345,7 @@ fun LibraryOverviewScreen(
                             emptyTitle = "还没有本地歌曲", emptySummary = "扫描设备中的音乐，添加到曲库",
                             icon = MiuixIcons.Symbol.MyDevice.toImageVector(),
                             emptyAction = CardInfoAction("扫描音乐", onClick = onOpenScanMusic),
+                            previewRows = 5,
                         )
                         LibraryModule.CLOUD_SONGS -> LibrarySongsModule(
                             title = module.title, songs = visibleCloudSongs,
@@ -636,6 +637,7 @@ private fun LibrarySongsModule(
     emptyTitle: String, emptySummary: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     emptyAction: CardInfoAction?,
+    previewRows: Int = 3,
 ) {
     ProfilePlaylistsHeading(title = title, startPadding = titleStart, endPadding = titleEnd, onClick = onOpenAll)
     val shape = rememberSquircleShape(20.dp)
@@ -648,7 +650,7 @@ private fun LibrarySongsModule(
             CardInfoSection(icon = icon, title = emptyTitle, subtitle = emptySummary,
                 actions = listOfNotNull(emptyAction))
         } else {
-            songs.take(3).forEachIndexed { index, song ->
+            songs.take(previewRows).forEachIndexed { index, song ->
                 TrackRow(song = song, onClick = { onPlay(songs, index) }, onMore = { onMore(song) })
             }
         }

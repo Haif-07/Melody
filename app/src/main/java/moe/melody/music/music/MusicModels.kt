@@ -32,6 +32,9 @@ data class Song(
     val qualityLabel: String = "",
 
     val addedAtMs: Long = 0L,
+    val albumArtist: String = "",
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
 ) {
     val isLocal: Boolean get() = localUri.isNotBlank()
     val isCloud: Boolean get() = source == WebDavApi.SOURCE

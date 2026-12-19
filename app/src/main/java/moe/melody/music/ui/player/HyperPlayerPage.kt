@@ -126,7 +126,6 @@ import androidx.compose.ui.zIndex
 import moe.melody.music.R
 import moe.melody.music.music.CloudTags
 import moe.melody.music.music.ListenMoeController
-import moe.melody.music.music.LocalLyrics
 import moe.melody.music.music.LyricLine
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.ui.components.FavoriteHeartRed
@@ -322,7 +321,7 @@ fun HyperPlayerPageContent(
         lyricFetching.value = true
         val data = when {
             song.isLocal -> runCatching {
-                withContext(Dispatchers.IO) { LocalLyrics.read(context, song) }
+                StreamApi.localLyric(song)
             }.getOrNull()
             song.isCloud -> runCatching {
                 withContext(Dispatchers.IO) { CloudTags.lyric(context, song.remotePath) }

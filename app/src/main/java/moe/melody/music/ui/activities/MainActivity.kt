@@ -146,6 +146,9 @@ import moe.melody.music.music.WallpaperManager
 import moe.melody.music.music.CoverLoader
 import moe.melody.music.music.CoverSize
 import moe.melody.music.music.LocalLibrary
+import moe.melody.music.music.LibraryCollections
+import moe.melody.music.music.LibraryAlbum
+import moe.melody.music.music.LibraryDisplayMode
 import moe.melody.music.music.fixedWallpaperRegion
 import moe.melody.music.music.LocalSongs
 import moe.melody.music.music.MediaCache
@@ -259,6 +262,9 @@ import moe.melody.music.ui.theme.HyperTheme
 import moe.melody.music.ui.utils.BottomDockInset
 import moe.melody.music.ui.utils.BottomFloatingHeight
 import moe.melody.music.ui.utils.BottomFloatingWidthFraction
+import moe.melody.music.ui.utils.forDisplayMode
+import moe.melody.music.ui.utils.sortKeys
+import moe.melody.music.ui.utils.labelFor
 import moe.melody.music.ui.utils.LibrarySortKey
 import moe.melody.music.ui.utils.LibrarySortTarget
 import moe.melody.music.ui.utils.applyThemeAwareSystemBars
@@ -324,6 +330,7 @@ private sealed interface MusicRoute : NavKey {
         val name: String,
         val id: String = "",
         val pluginId: String = "",
+        val librarySongs: List<Song>? = null,
         override val navId: Long = 0L,
     ) : MusicRoute
     data class Album(
@@ -335,6 +342,7 @@ private sealed interface MusicRoute : NavKey {
         val librarySongs: List<Song> = emptyList(),
         val collectedAlbum: SavedAlbum? = null,
         val initialCover: String = "",
+        val localOnly: Boolean = false,
         override val navId: Long = 0L,
     ) : MusicRoute
     data class ArtistContent(
@@ -345,6 +353,7 @@ private sealed interface MusicRoute : NavKey {
         val songs: List<Song> = emptyList(),
         val albums: List<moe.melody.music.music.StreamApi.ArtistAlbum> = emptyList(),
         val hasMore: Boolean = true,
+        val librarySongs: List<Song>? = null,
         override val navId: Long = 0L,
     ) : MusicRoute
     data class PlaylistDetail(val playlistId: String, override val navId: Long = 0L) : MusicRoute
@@ -703,7 +712,7 @@ fun MelodyApp() {
 
     fun MusicRoute.containerDestination(): MusicContainerDestination? = when (this) {
         is MusicRoute.Album -> MusicContainerDestination.Album(name, artist, albumId, pluginId,
-            albumMid, librarySongs, collectedAlbum)
+            albumMid, librarySongs, collectedAlbum, localOnly = localOnly)
         is MusicRoute.PlaylistDetail -> MusicContainerDestination.Playlist(playlistId)
         is MusicRoute.OnlinePlaylist -> MusicContainerDestination.OnlinePlaylist(playlistId, playlistName)
         is MusicRoute.Favorites -> MusicContainerDestination.Favorites
@@ -719,6 +728,7 @@ fun MelodyApp() {
                         pluginId = destination.pluginId, albumMid = destination.albumMid,
                         librarySongs = destination.librarySongs, collectedAlbum = destination.collectedAlbum,
                         initialCover = destination.cover,
+                        localOnly = destination.localOnly,
                     )
                     is MusicContainerDestination.Playlist -> MusicRoute.PlaylistDetail(destination.id)
                     is MusicContainerDestination.OnlinePlaylist -> MusicRoute.OnlinePlaylist(
@@ -878,9 +888,11 @@ fun MelodyApp() {
 
     val localLibraryRoute = (route as? MusicRoute.LibraryContent)?.selectedTab != 1
     val librarySort by MusicLibrary.librarySort.collectAsState()
-    val libraryLocalSortKey = librarySort.local.key
+    val localLibraryDisplayMode by MusicLibrary.localDisplayMode.collectAsState()
+    val cloudLibraryDisplayMode by MusicLibrary.cloudDisplayMode.collectAsState()
+    val libraryLocalSortKey = librarySort.local.key.forDisplayMode(localLibraryDisplayMode)
     val libraryLocalSortDescending = librarySort.local.descending
-    val libraryCloudSortKey = librarySort.cloud.key
+    val libraryCloudSortKey = librarySort.cloud.key.forDisplayMode(cloudLibraryDisplayMode)
     val libraryCloudSortDescending = librarySort.cloud.descending
     val librarySortAnchor = rememberGlassPopupAnchor()
     var librarySortMenuExpanded by remember { mutableStateOf(false) }
@@ -1179,6 +1191,17 @@ fun MelodyApp() {
                 albumMid = albumMid,
             ),
         )
+    }
+
+    fun openLibraryAlbum(album: LibraryAlbum) {
+        playerState.collapse()
+        searchExpanded = false
+        pushRoute(MusicRoute.Album(
+            name = album.name, artist = album.artist, librarySongs = album.songs,
+            pluginId = if (album.songs.firstOrNull()?.isCloud == true) "cloud" else "",
+            localOnly = album.songs.firstOrNull()?.isCloud != true,
+            initialCover = album.songs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }.orEmpty(),
+        ))
     }
 
     fun playList(
@@ -1826,7 +1849,7 @@ fun MelodyApp() {
                                     onClick = { librarySortMenuExpanded = !librarySortMenuExpanded },
                                     modifier = Modifier.glassPopupAnchor(librarySortAnchor, GlassTopAppBarDefaults.ButtonSize / 2, floating = true),
                                 ) {
-                                    TopBarIcon(MiuixIcons.Symbol.Tune, "排序方式",
+                                    TopBarIcon(MiuixIcons.Symbol.More, "显示与排序",
                                         modifier = Modifier.glassPopupAnchorContent(librarySortAnchor), tint = MiuixTheme.colorScheme.onSurface)
                                 }
                             }
@@ -1836,6 +1859,10 @@ fun MelodyApp() {
                                 selectedTab = current.selectedTab,
                                 localSortKey = libraryLocalSortKey,
                                 localSortDescending = libraryLocalSortDescending,
+                                localDisplayMode = localLibraryDisplayMode,
+                                onOpenLibraryAlbum = { openLibraryAlbum(it) },
+                                onOpenLibraryArtist = { pushRoute(MusicRoute.Artist(it.name, librarySongs = it.songs)) },
+                                cloudDisplayMode = cloudLibraryDisplayMode,
                                 cloudSortKey = libraryCloudSortKey,
                                 cloudSortDescending = libraryCloudSortDescending,
                                 topInset = topInset,
@@ -1976,20 +2003,16 @@ fun MelodyApp() {
                         artistName = current.name,
                         artistId = current.id,
                         pluginId = current.pluginId,
+                        librarySongs = current.librarySongs,
                         onBack = { popRoute() },
                         backdrop = pageBackdrop,
                         onPlay = { list, index -> playList(list, index, preferFirstSource = true) },
                         onMore = { song -> openMore(song, null, "删除歌曲") },
                         onOpenAlbum = { album, id, mid ->
-                            pushRoute(
-                                MusicRoute.Album(
-                                    name = album,
-                                    artist = current.name,
-                                    albumId = id,
-                                    pluginId = current.pluginId,
-                                    albumMid = mid,
-                                ),
-                            )
+                            val fileAlbum = current.librarySongs?.let(LibraryCollections::albums)?.firstOrNull { it.key == id }
+                            if (fileAlbum != null) openLibraryAlbum(fileAlbum)
+                            else pushRoute(MusicRoute.Album(name = album, artist = current.name,
+                                albumId = id, pluginId = current.pluginId, albumMid = mid))
                         },
                         onSearch = {
                             searchQuery = ""
@@ -2000,11 +2023,11 @@ fun MelodyApp() {
                         },
                         onOpenSongs = { id, songs, hasMore ->
                             pushRoute(MusicRoute.ArtistContent(current.name, id, current.pluginId,
-                                showAlbums = false, songs = songs, hasMore = hasMore))
+                                showAlbums = false, songs = songs, hasMore = hasMore, librarySongs = current.librarySongs))
                         },
                         onOpenAlbums = { id, albums, hasMore ->
                             pushRoute(MusicRoute.ArtistContent(current.name, id, current.pluginId,
-                                showAlbums = true, albums = albums, hasMore = hasMore))
+                                showAlbums = true, albums = albums, hasMore = hasMore, librarySongs = current.librarySongs))
                         },
                     )
                 }
@@ -2013,11 +2036,13 @@ fun MelodyApp() {
                 NavPage { pageBackdrop ->
                     ArtistContentScreen(artistName = current.name, artistId = current.id, pluginId = current.pluginId,
                         showAlbums = current.showAlbums, initialSongs = current.songs, initialAlbums = current.albums,
-                        initialHasMore = current.hasMore, onBack = { popRoute() }, backdrop = pageBackdrop,
+                        initialHasMore = current.hasMore, librarySongs = current.librarySongs, onBack = { popRoute() }, backdrop = pageBackdrop,
                         onPlay = { songs, index -> playList(songs, index, preferFirstSource = true) },
                         onMore = { song -> openMore(song, null, "删除歌曲") },
                         onOpenAlbum = { album ->
-                            pushRoute(MusicRoute.Album(name = album.name, artist = current.name, albumId = album.id,
+                            val fileAlbum = current.librarySongs?.let(LibraryCollections::albums)?.firstOrNull { it.key == album.id }
+                            if (fileAlbum != null) openLibraryAlbum(fileAlbum)
+                            else pushRoute(MusicRoute.Album(name = album.name, artist = current.name, albumId = album.id,
                                 pluginId = current.pluginId, albumMid = album.mid))
                         })
                 }
@@ -2033,6 +2058,7 @@ fun MelodyApp() {
                         librarySongs = current.librarySongs,
                         collectedAlbum = current.collectedAlbum,
                         initialCover = current.initialCover,
+                        localOnly = current.localOnly,
                         onBack = { popRoute() },
                         backdrop = pageBackdrop,
                         onPlay = { list, index -> playList(list, index, preferFirstSource = true) },
@@ -2755,18 +2781,25 @@ fun MelodyApp() {
                     MusicLibrary.toggleFavorite(song)
                 },
                 onOpenAlbum = { song ->
-                    val entry = StreamApi.entrySong(song)
-                    openMatchedAlbum(
-                        name = entry.albumText,
-                        artist = entry.artists.firstOrNull().orEmpty(),
-                        fallbackId = entry.albumId,
-                        pluginId = StreamApi.entryPluginId(song),
-                        albumMid = entry.albumMid,
-                    )
+                    val localMetadata = song.isLocal && !song.isCloud
+                    if (localMetadata) {
+                        val visible = HiddenLibrary.visibleSongs(LocalLibrary.songs.value, HiddenLibrary.songIds.value, HiddenLibrary.folders.value)
+                        openLibraryAlbum(LibraryCollections.albumFor(song, visible))
+                    } else {
+                        val entry = StreamApi.entrySong(song)
+                        openMatchedAlbum(
+                            name = entry.albumText,
+                            artist = entry.artists.firstOrNull().orEmpty(),
+                            fallbackId = entry.albumId,
+                            pluginId = StreamApi.entryPluginId(song),
+                            albumMid = entry.albumMid,
+                        )
+                    }
                 },
                 onOpenArtist = { song ->
-                    val entry = StreamApi.entrySong(song)
-                    val plugin = StreamApi.entryPluginId(song)
+                    val localMetadata = song.isLocal && !song.isCloud
+                    val entry = if (localMetadata) song else StreamApi.entrySong(song)
+                    val plugin = if (localMetadata) "" else StreamApi.entryPluginId(song)
                     searchExpanded = false
                     when {
                         entry.artists.size > 1 -> artistPickerSong = entry
@@ -2777,7 +2810,7 @@ fun MelodyApp() {
                         else -> openMatchedArtist(
                             name = entry.artists.first(),
 
-                            fallbackId = entry.artistIds.firstOrNull().orEmpty(),
+                            fallbackId = if (localMetadata) "" else entry.artistIds.firstOrNull().orEmpty(),
                             pluginId = plugin,
                         )
                     }
@@ -2904,62 +2937,46 @@ fun MelodyApp() {
             val libraryCurrentSortKey = if (localLibraryRoute) libraryLocalSortKey else libraryCloudSortKey
             val libraryCurrentSortDescending =
                 if (localLibraryRoute) libraryLocalSortDescending else libraryCloudSortDescending
-            val librarySortKeys = if (localLibraryRoute) {
-                LibrarySortKey.values().toList()
-            } else {
-                LibrarySortKey.values().filter { it != LibrarySortKey.DURATION }
-            }
+            val libraryCurrentDisplayMode = if (localLibraryRoute) localLibraryDisplayMode else cloudLibraryDisplayMode
+            val librarySortKeys = libraryCurrentDisplayMode.sortKeys()
+            val sortSections = listOf(
+                GlassMenuSection(options = librarySortKeys.map { key ->
+                    GlassMenuOption(label = key.labelFor(libraryCurrentDisplayMode), selected = key == libraryCurrentSortKey) {
+                        MusicLibrary.setLibrarySort(
+                            target = if (localLibraryRoute) LibrarySortTarget.LOCAL else LibrarySortTarget.CLOUD,
+                            key = key, descending = libraryCurrentSortDescending,
+                        )
+                    }
+                }),
+                GlassMenuSection(options = listOf(
+                    GlassMenuOption(label = "倒序", selected = libraryCurrentSortDescending) {
+                        MusicLibrary.setLibrarySort(
+                            target = if (localLibraryRoute) LibrarySortTarget.LOCAL else LibrarySortTarget.CLOUD,
+                            key = libraryCurrentSortKey, descending = !libraryCurrentSortDescending,
+                        )
+                    },
+                )),
+            )
             GlassMenuSectionsPopup(
                 expanded = librarySortMenuExpanded,
                 anchor = librarySortAnchor,
                 anchorContent = {
                     TopBarIcon(
-                        symbol = MiuixIcons.Symbol.Tune,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurface,
+                        symbol = MiuixIcons.Symbol.More,
+                        contentDescription = null, tint = MiuixTheme.colorScheme.onSurface,
                     )
                 },
                 backdrop = activeBackdrop,
                 onDismiss = { librarySortMenuExpanded = false },
                 sections = listOf(
-                    GlassMenuSection(
-                        options = librarySortKeys.map { key ->
-                            GlassMenuOption(
-                                label = key.label,
-                                selected = key == libraryCurrentSortKey,
-                            ) {
-                                val target = if (localLibraryRoute) {
-                                    LibrarySortTarget.LOCAL
-                                } else {
-                                    LibrarySortTarget.CLOUD
-                                }
-                                MusicLibrary.setLibrarySort(
-                                    target = target,
-                                    key = key,
-                                    descending = libraryCurrentSortDescending,
-                                )
-                            }
-                        },
-                    ),
-                    GlassMenuSection(
-                        options = listOf(
-                            GlassMenuOption(
-                                label = "倒序",
-                                selected = libraryCurrentSortDescending,
-                            ) {
-                                val target = if (localLibraryRoute) {
-                                    LibrarySortTarget.LOCAL
-                                } else {
-                                    LibrarySortTarget.CLOUD
-                                }
-                                MusicLibrary.setLibrarySort(
-                                    target = target,
-                                    key = libraryCurrentSortKey,
-                                    descending = !libraryCurrentSortDescending,
-                                )
-                            },
-                        ),
-                    ),
+                    GlassMenuSection(options = LibraryDisplayMode.entries.filter { it.visibleInMenu }.map { mode ->
+                        GlassMenuOption(label = mode.label, selected = libraryCurrentDisplayMode == mode) {
+                            MusicLibrary.setLibraryDisplayMode(if (localLibraryRoute) LibrarySortTarget.LOCAL else LibrarySortTarget.CLOUD, mode)
+                        }
+                    }),
+                    GlassMenuSection(options = listOf(
+                        GlassMenuOption(label = "排序方式", icon = MiuixIcons.Symbol.Tune.toImageVector(), submenu = sortSections),
+                    )),
                 ),
             )
 
@@ -3040,7 +3057,9 @@ fun MelodyApp() {
                     openMatchedArtist(
                         name,
                         id,
-                        artistPickerSong?.let { StreamApi.entryPluginId(it) }.orEmpty(),
+                        artistPickerSong?.let {
+                            if (it.isLocal && !it.isCloud) "" else StreamApi.entryPluginId(it)
+                        }.orEmpty(),
                     )
                 },
             )

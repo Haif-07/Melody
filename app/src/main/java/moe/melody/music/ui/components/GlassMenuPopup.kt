@@ -2,13 +2,10 @@ package moe.melody.music.ui.components
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -22,10 +19,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import moe.melody.music.ui.effects.miuix.LocalAdvancedMaterialEnabled
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
 
 internal data class GlassMenuEntry(
@@ -38,7 +38,8 @@ internal data class GlassMenuOption(
     val label: String,
     val icon: ImageVector? = null,
     val selected: Boolean = false,
-    val onClick: () -> Unit,
+    val submenu: List<GlassMenuSection> = emptyList(),
+    val onClick: () -> Unit = {},
 )
 
 internal data class GlassMenuSection(val options: List<GlassMenuOption>)
@@ -157,39 +158,28 @@ private fun BoxScope.GlassMenuSectionsContent(
 ) {
     val haptic = LocalHapticFeedback.current
     val show = rememberMenuShow(expanded)
-
-    GlassTransformPopup(
+    fun optionItem(option: GlassMenuOption): DropdownItem = DropdownItem(
+        text = option.label,
+        selected = option.selected,
+        icon = option.icon?.let { vector ->
+            { modifier -> Icon(vector, contentDescription = null, modifier = modifier.size(24.dp)) }
+        },
+        children = option.submenu.takeIf { it.isNotEmpty() }?.flatMap { section -> section.options.map(::optionItem) },
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            onDismiss()
+            option.onClick()
+        },
+    )
+    GlassIconDropdownMenu(
         show = show.value,
         onDismissRequest = onDismiss,
         anchor = anchor,
         backdrop = backdrop,
         anchorContent = anchorContent,
-    ) {
-        sections.forEachIndexed { sectionIndex, section ->
-            if (sectionIndex > 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 7.75.dp)
-                        .height(0.5.dp)
-                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
-                )
-            }
-            section.options.forEach { option ->
-                GlassPopupItem(
-                    text = option.label,
-                    icon = option.icon,
-                    selected = option.selected,
-                    selectedContentColor = MiuixTheme.colorScheme.primary,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onDismiss()
-                        option.onClick()
-                    },
-                )
-            }
-        }
-    }
+        entries = sections.map { section -> DropdownEntry(section.options.map(::optionItem)) },
+        collapseOnSelection = true,
+    )
 }
 
 @Composable

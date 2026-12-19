@@ -389,8 +389,9 @@ fun TrackMoreSheet(
                 .padding(contentPadding)
                 .padding(bottom = sheetBottomInset),
         ) {
-            val showInfoTiles = !target.isLocal && !target.isCloud &&
-                !target.isNonPrimarySource && target.platformKey != MusicFreePlatforms.QISHUI
+            val localMetadata = target.isLocal && !target.isCloud
+            val showInfoTiles = localMetadata || (!target.isCloud &&
+                !target.isNonPrimarySource && target.platformKey != MusicFreePlatforms.QISHUI)
             if (showInfoTiles) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -401,6 +402,7 @@ fun TrackMoreSheet(
                         label = "艺术家",
                         value = target.artistText,
                         modifier = Modifier.weight(1f),
+                        enabled = !localMetadata || target.artists.any(::hasMetadataName),
                         onLongClick = { copyToClipboard("歌手名称", target.artistText) },
                     ) { onDismiss(); onOpenArtist(target) }
                     TrackInfoTile(
@@ -409,7 +411,7 @@ fun TrackMoreSheet(
                         value = target.albumText,
                         modifier = Modifier.weight(1f),
 
-                        enabled = target.album.isNotBlank(),
+                        enabled = if (localMetadata) hasMetadataName(target.album) else target.album.isNotBlank(),
                         onLongClick = { copyToClipboard("专辑名称", target.albumText) },
                     ) { onDismiss(); onOpenAlbum(target) }
                 }
@@ -784,6 +786,10 @@ internal fun AppEntryContent(
             trailing()
         }
     }
+}
+
+private fun hasMetadataName(value: String): Boolean = value.trim().let {
+    it.isNotBlank() && it.lowercase() !in setOf("未知", "未知艺术家", "未知歌手", "未知专辑", "<unknown>")
 }
 
 @Composable
@@ -1184,8 +1190,10 @@ fun ArtistPickerSheet(
         backdrop = backdrop,
     ) {
         val target = lastSong ?: return@HyperSheet
-        val entry = StreamApi.entrySong(target)
-        val pluginId = StreamApi.entryPluginId(target)
+        val entry = if (target.isLocal && !target.isCloud) {
+            target.copy(artists = target.artists.filter(::hasMetadataName), artistIds = emptyList())
+        } else StreamApi.entrySong(target)
+        val pluginId = if (target.isLocal && !target.isCloud) "" else StreamApi.entryPluginId(target)
         val visible = song != null
         val listState = rememberLazyListState()
 

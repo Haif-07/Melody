@@ -131,7 +131,14 @@ internal object CoverResolver {
 
     fun forSong(song: Song, size: Int): String {
         val override = CoverOverrideStore.get(song)
-        if (override.isNotBlank()) return CoverUrls.fromSource(override)
+        val overrideUrl = CoverUrls.of(override)
+        if (song.isLocal && !song.isCloud) {
+            val supplied = CoverUrls.of(song.cover)
+            val fallback = supplied.takeIf { it.isNotBlank() && !LocalArtwork.isLocalArt(it) }
+                ?: overrideUrl
+            return LocalArtwork.uriFor(song.localUri, forUrl(fallback, size))
+        }
+        if (overrideUrl.isNotBlank()) return overrideUrl
         val entry = StreamApi.entrySong(song)
         val key = SongKey.of(song).toString()
         val platform = entry.platformKey

@@ -47,10 +47,12 @@ internal sealed interface MusicContainerDestination {
         val librarySongs: List<Song> = emptyList(),
         val collectedAlbum: SavedAlbum? = null,
         val cover: String = "",
+        val localOnly: Boolean = false,
     ) : MusicContainerDestination {
         override val bindingKey get() = MusicContainerKey("album", listOf(
             name, artist, albumId, pluginId, albumMid, collectedAlbum?.key.orEmpty(),
-            if (librarySongs.isEmpty()) "online" else "local",
+            if (localOnly) "local" else if (librarySongs.firstOrNull()?.isCloud == true) "cloud" else "online",
+            if (localOnly || librarySongs.firstOrNull()?.isCloud == true) librarySongs.firstOrNull()?.id.orEmpty() else "",
         ))
     }
 

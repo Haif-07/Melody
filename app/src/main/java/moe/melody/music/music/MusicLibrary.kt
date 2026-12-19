@@ -1,4 +1,4 @@
-﻿package moe.melody.music.music
+package moe.melody.music.music
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -14,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import moe.melody.music.ui.utils.forDisplayMode
 import moe.melody.music.ui.utils.LibrarySortKey
 import moe.melody.music.ui.utils.LibrarySortSelection
 import moe.melody.music.ui.utils.LibrarySortState
@@ -58,6 +59,8 @@ object MusicLibrary {
     private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     private const val KEY_DEFAULT_HOME_TAB = "default_home_tab"
     private const val KEY_SORT_LOCAL_KEY = "library_sort_local_key"
+    private const val KEY_LOCAL_DISPLAY_MODE = "local_library_display_mode"
+    private const val KEY_CLOUD_DISPLAY_MODE = "cloud_library_display_mode"
     private const val KEY_SORT_LOCAL_DESCENDING = "library_sort_local_descending"
     private const val KEY_SORT_CLOUD_KEY = "library_sort_cloud_key"
     private const val KEY_SORT_CLOUD_DESCENDING = "library_sort_cloud_descending"
@@ -203,6 +206,12 @@ object MusicLibrary {
         }.getOrDefault(emptyList())
         _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 2)
         _librarySort.value = loadLibrarySort()
+        _localDisplayMode.value = runCatching {
+            LibraryDisplayMode.valueOf(prefs.getString(KEY_LOCAL_DISPLAY_MODE, null).orEmpty())
+        }.getOrDefault(LibraryDisplayMode.SONGS).visibleMode()
+        _cloudDisplayMode.value = runCatching {
+            LibraryDisplayMode.valueOf(prefs.getString(KEY_CLOUD_DISPLAY_MODE, null).orEmpty())
+        }.getOrDefault(LibraryDisplayMode.SONGS).visibleMode()
 
         dataGeneration++
         initScope.launch {
@@ -235,6 +244,21 @@ object MusicLibrary {
         cloud = loadLibrarySortSelection(KEY_SORT_CLOUD_KEY, KEY_SORT_CLOUD_DESCENDING),
         folder = loadLibrarySortSelection(KEY_SORT_FOLDER_KEY, KEY_SORT_FOLDER_DESCENDING),
     )
+
+    private val _localDisplayMode = MutableStateFlow(LibraryDisplayMode.SONGS)
+    val localDisplayMode: StateFlow<LibraryDisplayMode> = _localDisplayMode
+
+    private val _cloudDisplayMode = MutableStateFlow(LibraryDisplayMode.SONGS)
+    val cloudDisplayMode: StateFlow<LibraryDisplayMode> = _cloudDisplayMode
+
+    fun setLibraryDisplayMode(target: LibrarySortTarget, mode: LibraryDisplayMode) {
+        val cloud = target == LibrarySortTarget.CLOUD
+        val visibleMode = mode.visibleMode()
+        (if (cloud) _cloudDisplayMode else _localDisplayMode).value = visibleMode
+        prefs.edit().putString(if (cloud) KEY_CLOUD_DISPLAY_MODE else KEY_LOCAL_DISPLAY_MODE, visibleMode.name).apply()
+        val selection = if (cloud) _librarySort.value.cloud else _librarySort.value.local
+        setLibrarySort(target, selection.key.forDisplayMode(visibleMode), selection.descending)
+    }
 
     private fun loadLibrarySortSelection(
         keyName: String,
@@ -1447,6 +1471,9 @@ internal fun Song.toJson(): JSONObject = JSONObject().apply {
     put("name", name)
     put("artists", JSONArray().also { a -> artists.forEach { a.put(it) } })
     put("album", album)
+    if (albumArtist.isNotBlank()) put("albumArtist", albumArtist)
+    if (trackNumber > 0) put("trackNumber", trackNumber)
+    if (discNumber > 0) put("discNumber", discNumber)
     put("picId", picId)
     put("lyricId", lyricId)
     put("duration", durationMs)
@@ -1487,6 +1514,9 @@ internal fun songFromJson(o: JSONObject): Song {
         name = o.optString("name"),
         artists = artists,
         album = o.optString("album"),
+        albumArtist = o.optString("albumArtist"),
+        trackNumber = o.optInt("trackNumber"),
+        discNumber = o.optInt("discNumber"),
         picId = o.optString("picId"),
         lyricId = o.optString("lyricId"),
         durationMs = o.optLong("duration", 0L),
