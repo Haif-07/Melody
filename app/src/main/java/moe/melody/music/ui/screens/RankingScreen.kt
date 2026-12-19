@@ -152,6 +152,7 @@ private fun RankingCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MiuixTheme.colorScheme
+    val coverShape = remember { RoundedCornerShape(18.dp) }
     val interactionSource = remember { MutableInteractionSource() }
     val bounce = rememberChipBounce(interactionSource)
     val cover = remember(item.cover) {
@@ -162,11 +163,6 @@ private fun RankingCard(
         modifier = modifier
             .fillMaxWidth()
             .chipBounce(bounce)
-            .musicContainerSource(
-                MusicContainerDestination.OnlinePlaylist(item.id, item.name, item.cover),
-                sourceKey = "ranking:${item.id}", cornerRadius = 18.dp,
-                previewCover = cover,
-            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -177,7 +173,14 @@ private fun RankingCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(18.dp))
+                // The title area is transparent; only the opaque cover owns the return surface.
+                .musicContainerSource(
+                    MusicContainerDestination.OnlinePlaylist(item.id, item.name, item.cover),
+                    sourceKey = "ranking:${item.id}", cornerRadius = 18.dp,
+                    shape = coverShape,
+                    previewCover = cover,
+                )
+                .clip(coverShape)
                 .background(scheme.surfaceContainer),
             contentAlignment = Alignment.Center,
         ) {

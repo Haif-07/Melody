@@ -21,7 +21,7 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 83
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 84
         versionName = (findProperty("appVersionName") as String?) ?: "2.6.12"
         resValue(
             "bool",
