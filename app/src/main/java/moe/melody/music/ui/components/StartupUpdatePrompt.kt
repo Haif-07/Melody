@@ -57,7 +57,7 @@ internal fun StartupUpdatePrompt(
         onOpenUpdates()
         val existing = UpdateDownload.state.value
         if (existing.downloading) return
-        if (!UpdateChecker.isFlowTest(context) && existing.uri != null && existing.info?.downloadUrl == info.downloadUrl) {
+        if (!UpdateChecker.isFlowTest() && existing.uri != null && existing.info?.downloadUrl == info.downloadUrl) {
             runCatching { UpdateDownload.install(context, existing.uri) }.onFailure {
                 Toast.makeText(context, "无法打开安装程序，请从更新页重试", Toast.LENGTH_SHORT).show()
             }
@@ -75,7 +75,7 @@ internal fun StartupUpdatePrompt(
         show = state.visible && canShow && lifecycleState.isAtLeast(Lifecycle.State.RESUMED),
         title = "发现新版本",
         summary = info?.let {
-            if (UpdateChecker.isFlowTest(context)) "Melody ${it.version}$sizeText\n测试更新流程：下载真实安装包，完成后不会自动安装。"
+            if (UpdateChecker.isFlowTest()) "Melody ${it.version}$sizeText\n测试更新流程：下载真实安装包，完成后不会自动安装。"
             else "Melody ${it.version}$sizeText\n现在下载并更新应用？"
         },
         onDismissRequest = model::dismiss,

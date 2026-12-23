@@ -1,4 +1,4 @@
-﻿package moe.melody.music.ui.screens
+package moe.melody.music.ui.screens
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
@@ -48,11 +48,13 @@ import moe.melody.music.music.StreamApi.SearchArtist
 import moe.melody.music.music.StreamApi.SearchPlaylist
 import moe.melody.music.music.SearchHistoryStore
 import moe.melody.music.music.Song
+import moe.melody.music.music.trackKey
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.LocalIsWideScreen
 import moe.melody.music.music.WallpaperBackground
 import moe.melody.music.music.WallpaperManager
 import moe.melody.music.music.StreamApi
+import moe.melody.music.music.runCatchingCancellable
 import moe.melody.music.ui.components.ConfirmDialog
 import moe.melody.music.ui.effects.contentCrossfade
 import moe.melody.music.ui.components.RefreshIndicator
@@ -68,6 +70,7 @@ import moe.melody.music.ui.utils.songColumns
 import moe.melody.music.music.LocalRailContentInset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
@@ -111,6 +114,8 @@ fun ColumnScope.HyperSearchScreen(
     var loadingMorePlaylists by remember { mutableStateOf(false) }
     val searchSeq = remember { AtomicInteger(0) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
+    var songsPageJob by remember { mutableStateOf<Job?>(null) }
+    var playlistsPageJob by remember { mutableStateOf<Job?>(null) }
     val songListState = rememberLazyListState()
     val artistListState = rememberLazyListState()
     val albumListState = rememberLazyListState()
@@ -123,6 +128,7 @@ fun ColumnScope.HyperSearchScreen(
     val searched = searchedKeyword.isNotBlank()
     val searchHistory by SearchHistoryStore.items.collectAsState()
     val searchPluginId = MusicLibrary.settings.collectAsState().value.searchPluginId
+    var searchedPluginId by remember { mutableStateOf(searchPluginId) }
     val enabledPlugins by moe.melody.music.music.MusicFreePluginStore.plugins.collectAsState()
     val sourceMissing = remember(searchPluginId, enabledPlugins) {
         enabledPlugins.none { it.enabled && it.id == searchPluginId }
@@ -160,47 +166,72 @@ fun ColumnScope.HyperSearchScreen(
 
     LaunchedEffect(Unit) { SearchHistoryStore.init(context) }
 
+    fun cancelSearchRequests() {
+        // Invalidate callbacks before cancellation: a source plugin can swallow cancellation.
+        searchSeq.incrementAndGet()
+        searchJob?.cancel()
+        songsPageJob?.cancel()
+        playlistsPageJob?.cancel()
+        pendingKeyword = ""
+        loading = false
+        loadingMore = false
+        loadingMorePlaylists = false
+    }
+
+    fun clearSearchResults() {
+        songs = emptyList()
+        artists = emptyList()
+        albums = emptyList()
+        playlists = emptyList()
+        searchedKeyword = ""
+        category = 0
+        page = 1
+        noMore = false
+        playlistPage = 1
+        playlistsNoMore = false
+    }
+
     suspend fun runThreeWaySearch(keyword: String) {
         val kw = keyword.trim()
         if (kw.isBlank()) return
         val my = searchSeq.incrementAndGet()
         pendingKeyword = kw
+        searchedPluginId = searchPluginId
         loading = true
         try {
-            val sJob = scope.async {
-                runCatching {
-                    StreamApi.searchSongs(kw, 30, 1) { partial ->
-                        if (my == searchSeq.get()) songs = partial
-                    }
-                }.getOrElse { emptyList() }
+            // All requests belong to this search, so cancelling it cancels every child.
+            coroutineScope {
+                val sJob = async {
+                    runCatchingCancellable {
+                        StreamApi.searchSongs(kw, 30, 1) { partial ->
+                            if (my == searchSeq.get()) songs = partial.distinctBy { it.trackKey }
+                        }
+                    }.getOrElse { emptyList() }
+                }
+                val aJob = async { runCatchingCancellable { StreamApi.searchArtists(kw, 30) }.getOrElse { emptyList() } }
+                val alJob = async { runCatchingCancellable { StreamApi.searchAlbums(kw, 30) }.getOrElse { emptyList() } }
+                val pJob = async { runCatchingCancellable { StreamApi.searchPlaylists(kw, 30) }.getOrElse { emptyList() } }
+                val sList = sJob.await().distinctBy { it.trackKey }
+                if (my != searchSeq.get()) return@coroutineScope
+                songs = sList
+                page = 1
+                noMore = sList.isEmpty()
+                if (kw != searchedKeyword) category = 0
+                searchedKeyword = kw
+                SearchHistoryStore.add(kw)
+
+                val aList = aJob.await()
+                if (my != searchSeq.get()) return@coroutineScope
+                artists = aList
+                val alList = alJob.await()
+                if (my != searchSeq.get()) return@coroutineScope
+                albums = alList
+                val pList = pJob.await()
+                if (my != searchSeq.get()) return@coroutineScope
+                playlists = pList.distinctBy { it.id }
+                playlistPage = 1
+                playlistsNoMore = pList.isEmpty()
             }
-            val aJob = scope.async { runCatching { StreamApi.searchArtists(kw, 30) }.getOrElse { emptyList() } }
-            val alJob = scope.async { runCatching { StreamApi.searchAlbums(kw, 30) }.getOrElse { emptyList() } }
-            val pJob = scope.async { runCatching { StreamApi.searchPlaylists(kw, 30) }.getOrElse { emptyList() } }
-            val sList = sJob.await()
-            if (my != searchSeq.get()) return
-
-            songs = sList
-            page = 1
-
-            noMore = sList.isEmpty()
-            if (kw != searchedKeyword) category = 0
-            searchedKeyword = kw
-            SearchHistoryStore.add(kw)
-
-            val aList = aJob.await()
-            if (my != searchSeq.get()) return
-            artists = aList
-            val alList = alJob.await()
-            if (my != searchSeq.get()) return
-            albums = alList
-            val pList = pJob.await()
-            if (my != searchSeq.get()) return
-            playlists = pList
-            playlistPage = 1
-            playlistsNoMore = pList.isEmpty()
-            loadingMore = false
-            loadingMorePlaylists = false
         } finally {
             if (my == searchSeq.get()) {
                 loading = false
@@ -210,92 +241,91 @@ fun ColumnScope.HyperSearchScreen(
     }
 
     fun loadMoreSongs() {
-        if (loadingMore || loading || noMore) return
+        if (!active || loadingMore || loading || noMore) return
         val kw = searchedKeyword
         if (kw.isBlank()) return
+        val request = searchSeq.get()
+        val nextPage = page + 1
         loadingMore = true
-        scope.launch {
-            val next = runCatching { StreamApi.searchSongs(kw, 30, page + 1) }
-                .getOrElse { emptyList() }
-
-            if (kw != searchedKeyword) {
-                loadingMore = false
-                return@launch
+        songsPageJob = scope.launch {
+            try {
+                val next = runCatchingCancellable { StreamApi.searchSongs(kw, 30, nextPage) }
+                    .getOrNull() ?: return@launch
+                if (request != searchSeq.get() || kw != searchedKeyword) return@launch
+                val known = songs.mapTo(HashSet()) { it.trackKey }
+                val fresh = next.filter { known.add(it.trackKey) }
+                if (fresh.isEmpty()) noMore = true
+                else {
+                    songs = songs + fresh
+                    page = nextPage
+                }
+            } finally {
+                if (request == searchSeq.get()) loadingMore = false
             }
-            val fresh = next.filter { n -> songs.none { it.id == n.id } }
-            if (fresh.isEmpty()) {
-                noMore = true
-            } else {
-                songs = songs + fresh
-                page += 1
-            }
-            loadingMore = false
         }
     }
 
     fun loadMorePlaylists() {
-        if (loadingMorePlaylists || loading || playlistsNoMore) return
+        if (!active || loadingMorePlaylists || loading || playlistsNoMore) return
         val kw = searchedKeyword
         if (kw.isBlank()) return
+        val request = searchSeq.get()
+        val nextPage = playlistPage + 1
+        val offset = playlistPage * 30
         loadingMorePlaylists = true
-        scope.launch {
-            val next = runCatching {
-                StreamApi.searchPlaylists(kw, 30, playlistPage * 30)
-            }.getOrElse { emptyList() }
-            if (kw != searchedKeyword) {
-                loadingMorePlaylists = false
-                return@launch
+        playlistsPageJob = scope.launch {
+            try {
+                val next = runCatchingCancellable { StreamApi.searchPlaylists(kw, 30, offset) }
+                    .getOrNull() ?: return@launch
+                if (request != searchSeq.get() || kw != searchedKeyword) return@launch
+                val known = playlists.mapTo(HashSet()) { it.id }
+                val fresh = next.filter { known.add(it.id) }
+                if (fresh.isEmpty()) playlistsNoMore = true
+                else {
+                    playlists = playlists + fresh
+                    playlistPage = nextPage
+                }
+            } finally {
+                if (request == searchSeq.get()) loadingMorePlaylists = false
             }
-            val fresh = next.filter { n -> playlists.none { it.id == n.id } }
-            if (fresh.isEmpty()) {
-                playlistsNoMore = true
-            } else {
-                playlists = playlists + fresh
-                playlistPage += 1
-            }
-            loadingMorePlaylists = false
         }
     }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, searchPluginId, active) {
         val kw = query.trim()
-        if (kw.isBlank()) {
-            searchJob?.cancel()
-            songs = emptyList()
-            artists = emptyList()
-            albums = emptyList()
-            playlists = emptyList()
-            searchedKeyword = ""
-            pendingKeyword = ""
-            loading = false
-            page = 1
-            noMore = false
-            playlistPage = 1
-            playlistsNoMore = false
-            loadingMorePlaylists = false
+        if (!active) {
+            cancelSearchRequests()
+            delay(520)
+            clearSearchResults()
+            addingPlaylistIds = emptySet()
             return@LaunchedEffect
         }
-        if (kw == searchedKeyword || kw == pendingKeyword) return@LaunchedEffect
-        loading = true
-        delay(400)
-        if (query.trim() != kw) return@LaunchedEffect
-        if (kw == searchedKeyword || kw == pendingKeyword) return@LaunchedEffect
-        searchJob?.cancel()
-        searchJob = scope.launch { runThreeWaySearch(kw) }
-    }
-
-    LaunchedEffect(searchPluginId) {
-        if (searchedKeyword.isNotBlank()) {
-            searchJob?.cancel()
-            searchJob = scope.launch { runThreeWaySearch(searchedKeyword) }
+        if (kw.isBlank()) {
+            cancelSearchRequests()
+            clearSearchResults()
+            return@LaunchedEffect
         }
+        if (kw == pendingKeyword && searchPluginId == searchedPluginId) return@LaunchedEffect
+        if (kw == searchedKeyword && searchPluginId == searchedPluginId) {
+            cancelSearchRequests()
+            return@LaunchedEffect
+        }
+        val sourceChanged = searchPluginId != searchedPluginId
+        cancelSearchRequests()
+        clearSearchResults()
+        loading = true
+        val request = searchSeq.get()
+        if (!sourceChanged) delay(400)
+        if (request != searchSeq.get()) return@LaunchedEffect
+        searchJob = scope.launch { runThreeWaySearch(kw) }
     }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { category = it }
     }
 
-    LaunchedEffect(songListState, songs.size, searchSongColumns) {
+    LaunchedEffect(songListState, songs.size, searchSongColumns, active, loading) {
+        if (!active || loading) return@LaunchedEffect
         snapshotFlow { songListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last ->
 
@@ -304,7 +334,8 @@ fun ColumnScope.HyperSearchScreen(
             }
     }
 
-    LaunchedEffect(playlistListState, playlists.size) {
+    LaunchedEffect(playlistListState, playlists.size, active, loading) {
+        if (!active || loading) return@LaunchedEffect
         snapshotFlow { playlistListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last ->
                 val rows = playlists.size
@@ -312,29 +343,7 @@ fun ColumnScope.HyperSearchScreen(
             }
     }
 
-    LaunchedEffect(active) {
-        if (!active) {
-            searchJob?.cancel()
-            delay(520)
-            searchedKeyword = ""
-            pendingKeyword = ""
-            songs = emptyList()
-            artists = emptyList()
-            albums = emptyList()
-            playlists = emptyList()
-            addingPlaylistIds = emptySet()
-            category = 0
-            page = 1
-            noMore = false
-            loadingMore = false
-            playlistPage = 1
-            playlistsNoMore = false
-            loadingMorePlaylists = false
-            loading = false
-        }
-    }
-
-    DisposableEffect(Unit) { onDispose { searchJob?.cancel() } }
+    DisposableEffect(Unit) { onDispose { cancelSearchRequests() } }
     LaunchedEffect(active) {
         if (!active) onScrollStrengthChange(0f)
     }
@@ -395,9 +404,11 @@ fun ColumnScope.HyperSearchScreen(
                         onQueryText(keyword)
                         val kw = keyword.trim()
                         if (kw.isNotBlank() && kw != searchedKeyword) {
+                            cancelSearchRequests()
+                            clearSearchResults()
                             pendingKeyword = kw
+                            searchedPluginId = searchPluginId
                             loading = true
-                            searchJob?.cancel()
                             searchJob = scope.launch { runThreeWaySearch(kw) }
                         }
                     },

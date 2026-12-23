@@ -39,14 +39,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import moe.melody.music.music.LocalIsWideScreen
 import moe.melody.music.music.LocalRailContentInset
 import moe.melody.music.music.Song
+import moe.melody.music.music.trackKey
 import moe.melody.music.music.StreamApi
+import moe.melody.music.music.runCatchingCancellable
 import moe.melody.music.music.WallpaperBackground
 import moe.melody.music.music.WallpaperManager
 import moe.melody.music.ui.components.EmptyHint
@@ -85,13 +87,11 @@ fun ColumnScope.ArtistSearchScreen(
     val scope = rememberCoroutineScope()
     val wallpaperState by WallpaperManager.state.collectAsState()
 
-    var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var albums by remember { mutableStateOf<List<StreamApi.SearchAlbum>>(emptyList()) }
+    var songs by remember(artistName, pluginId) { mutableStateOf<List<Song>>(emptyList()) }
+    var albums by remember(artistName, pluginId) { mutableStateOf<List<StreamApi.SearchAlbum>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var pendingKeyword by remember { mutableStateOf("") }
-    var searchedKeyword by remember { mutableStateOf("") }
+    var searchedKeyword by remember(artistName, pluginId) { mutableStateOf("") }
     val searchSeq = remember { AtomicInteger(0) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
 
     val pagerState = rememberPagerState(pageCount = { 2 })
     val songListState = rememberLazyListState()
@@ -100,70 +100,46 @@ fun ColumnScope.ArtistSearchScreen(
         listOf(songListState, albumListState)
     }
 
-    suspend fun runArtistSearch(keyword: String) {
-        val artist = artistName.trim()
-        val kw = keyword.trim()
-        if (kw.isBlank()) return
+    LaunchedEffect(query, artistName, pluginId, active) {
         val my = searchSeq.incrementAndGet()
-        pendingKeyword = kw
+        val kw = query.trim()
+        if (!active || kw.isBlank()) {
+            loading = false
+            if (kw.isBlank()) {
+                songs = emptyList()
+                albums = emptyList()
+                searchedKeyword = ""
+            }
+            return@LaunchedEffect
+        }
+        if (kw == searchedKeyword) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         try {
-            val songJob = scope.async {
-                runCatching {
-                    StreamApi.searchArtistSongs(pluginId, artist, kw, 50)
-                }.getOrDefault(emptyList())
+            delay(400)
+            coroutineScope {
+                val songJob = async {
+                    runCatchingCancellable { StreamApi.searchArtistSongs(pluginId, artistName.trim(), kw, 50) }
+                        .getOrDefault(emptyList())
+                }
+                val albumJob = async {
+                    runCatchingCancellable { StreamApi.searchArtistAlbums(pluginId, artistName.trim(), kw, 30) }
+                        .getOrDefault(emptyList())
+                }
+                val matchedSongs = songJob.await()
+                val matchedAlbums = albumJob.await()
+                if (my != searchSeq.get()) return@coroutineScope
+                songs = matchedSongs.distinctBy { it.trackKey }
+                albums = matchedAlbums.distinctBy { "${it.id}\u0000${it.mid}\u0000${it.name}" }
+                searchedKeyword = kw
             }
-            val albumJob = scope.async {
-                runCatching {
-                    StreamApi.searchArtistAlbums(pluginId, artist, kw, 30)
-                }.getOrDefault(emptyList())
-            }
-            val matchedSongs = songJob.await()
-            if (my != searchSeq.get()) return
-            val matchedAlbums = albumJob.await()
-            if (my != searchSeq.get()) return
-            songs = matchedSongs
-            albums = matchedAlbums
-            searchedKeyword = kw
         } finally {
             if (my == searchSeq.get()) {
                 loading = false
-                pendingKeyword = ""
             }
         }
-    }
-
-    LaunchedEffect(query) {
-        val kw = query.trim()
-        if (kw.isBlank()) {
-            searchJob?.cancel()
-            searchSeq.incrementAndGet()
-            songs = emptyList()
-            albums = emptyList()
-            searchedKeyword = ""
-            pendingKeyword = ""
-            loading = false
-            return@LaunchedEffect
-        }
-        if (kw == pendingKeyword) return@LaunchedEffect
-        if (kw == searchedKeyword) {
-            searchJob?.cancel()
-            searchSeq.incrementAndGet()
-            pendingKeyword = ""
-            loading = false
-            return@LaunchedEffect
-        }
-        loading = true
-        delay(400)
-        if (query.trim() != kw) return@LaunchedEffect
-        if (kw == pendingKeyword) return@LaunchedEffect
-        if (kw == searchedKeyword) {
-            pendingKeyword = ""
-            loading = false
-            return@LaunchedEffect
-        }
-        searchJob?.cancel()
-        searchJob = scope.launch { runArtistSearch(kw) }
     }
 
     LaunchedEffect(searchedKeyword) {
@@ -175,7 +151,6 @@ fun ColumnScope.ArtistSearchScreen(
 
     LaunchedEffect(active) {
         if (!active) {
-            searchJob?.cancel()
             onScrollStrengthChange(0f)
         }
     }
@@ -309,7 +284,7 @@ fun ColumnScope.ArtistSearchScreen(
                                             modifier = Modifier.fillMaxSize(),
                                             contentPadding = contentPadding,
                                         ) {
-                                            items(albums, key = { it.id }) { album ->
+                                            items(albums, key = { "${it.id}\u0000${it.mid}\u0000${it.name}" }, contentType = { "album" }) { album ->
                                                 AlbumResultRow(
                                                     album = album,
                                                     onClick = {

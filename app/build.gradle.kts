@@ -21,23 +21,23 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 84
-        versionName = (findProperty("appVersionName") as String?) ?: "2.6.12"
-        resValue(
-            "bool",
-            "update_flow_test",
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 85
+        versionName = (findProperty("appVersionName") as String?) ?: "3.0"
+        buildConfigField(
+            "boolean",
+            "UPDATE_FLOW_TEST",
             providers.gradleProperty("updateFlowTest")
                 .map { it.toBoolean().toString() }.getOrElse("false"),
         )
-        resValue(
-            "bool",
-            "artwork_contrast_test_album",
+        buildConfigField(
+            "boolean",
+            "ARTWORK_CONTRAST_TEST_ALBUM",
             providers.gradleProperty("artworkContrastTestAlbum")
                 .map { it.toBoolean().toString() }.getOrElse("false"),
         )
-        resValue(
-            "bool",
-            "listening_demo_data",
+        buildConfigField(
+            "boolean",
+            "LISTENING_DEMO_DATA",
             providers.gradleProperty("listeningDemoData")
                 .map { it.toBoolean().toString() }.getOrElse("false"),
         )
@@ -79,6 +79,10 @@ android {
             isJniDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
+            // Public releases never contain fixture generators or simulated updates.
+            buildConfigField("boolean", "UPDATE_FLOW_TEST", "false")
+            buildConfigField("boolean", "ARTWORK_CONTRAST_TEST_ALBUM", "false")
+            buildConfigField("boolean", "LISTENING_DEMO_DATA", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -125,8 +129,8 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = false
-        resValues = true
+        buildConfig = true
+        resValues = false
         aidl = true
     }
 }

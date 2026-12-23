@@ -243,8 +243,8 @@ object MusicLibrary {
                 }
                 if (published) break
             }
-            ArtworkContrastTestAlbum.restoreCoverIfPresent(appContext)
-            if (appContext.resources.getBoolean(moe.melody.music.R.bool.artwork_contrast_test_album)) {
+            if (moe.melody.music.BuildConfig.ARTWORK_CONTRAST_TEST_ALBUM) {
+                ArtworkContrastTestAlbum.restoreCoverIfPresent(appContext)
                 ArtworkContrastTestAlbum.addOnce(appContext)
             }
         }

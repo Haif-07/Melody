@@ -124,7 +124,7 @@ fun CheckUpdateScreen(
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var includePrerelease by remember { mutableStateOf(UpdateChecker.includePrerelease(context)) }
     var startupPromptEnabled by remember { mutableStateOf(UpdateChecker.startupPromptEnabled(context)) }
-    val flowTest = remember(context) { UpdateChecker.isFlowTest(context) }
+    val flowTest = remember(context) { UpdateChecker.isFlowTest() }
     var simulateUpdate by remember { mutableStateOf(UpdateChecker.simulateUpdate(context)) }
 
     val popupSourceBackdrop = rememberLayerBackdrop()

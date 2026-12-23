@@ -27,7 +27,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import moe.melody.music.music.LibraryCollections
 import moe.melody.music.music.Song
+import moe.melody.music.music.trackKey
 import moe.melody.music.music.StreamApi
+import moe.melody.music.music.runCatchingCancellable
 import moe.melody.music.ui.components.EmptyHint
 import moe.melody.music.ui.components.RefreshIndicator
 import moe.melody.music.ui.components.SongPairRow
@@ -71,21 +73,24 @@ internal fun ArtistContentScreen(
     LaunchedEffect(reload) {
         if (!loading) return@LaunchedEffect
         failed = false
-        val result = runCatching {
+        val result = runCatchingCancellable {
             val info = if (resolvedId.isBlank() || !showAlbums) {
                 StreamApi.artistInfo(resolvedId, artistName, pluginId)
             } else null
+            currentCoroutineContext().ensureActive()
             resolvedId = info?.id?.ifBlank { resolvedId } ?: resolvedId
             if (showAlbums) {
                 val (items, more) = StreamApi.artistAlbums(resolvedId, 1, pluginId, artistName)
+                currentCoroutineContext().ensureActive()
                 albums = items.distinctBy { "${it.id}\u0000${it.mid}\u0000${it.name}" }
                 hasMore = more && albums.isNotEmpty()
             } else if (info != null) {
-                songs = info.hotSongs.distinctBy { it.id }
+                songs = info.hotSongs.distinctBy { it.trackKey }
                 hasMore = info.hasMoreSongs && songs.isNotEmpty()
             } else {
                 val (items, more) = StreamApi.artistSongs(resolvedId, 1, pluginId, artistName)
-                songs = items.distinctBy { it.id }
+                currentCoroutineContext().ensureActive()
+                songs = items.distinctBy { it.trackKey }
                 hasMore = more && songs.isNotEmpty()
             }
         }
@@ -100,9 +105,10 @@ internal fun ArtistContentScreen(
         failed = false
         scope.launch {
             val nextPage = page + 1
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 if (showAlbums) {
                     val (items, more) = StreamApi.artistAlbums(resolvedId, nextPage, pluginId, artistName)
+                    currentCoroutineContext().ensureActive()
                     val known = albums.map { "${it.id}\u0000${it.mid}\u0000${it.name}" }.toSet()
                     val fresh = items.distinctBy { "${it.id}\u0000${it.mid}\u0000${it.name}" }
                         .filterNot { "${it.id}\u0000${it.mid}\u0000${it.name}" in known }
@@ -110,8 +116,9 @@ internal fun ArtistContentScreen(
                     hasMore = more && fresh.isNotEmpty()
                 } else {
                     val (items, more) = StreamApi.artistSongs(resolvedId, nextPage, pluginId, artistName)
-                    val known = songs.map { it.id }.toSet()
-                    val fresh = items.distinctBy { it.id }.filterNot { it.id in known }
+                    currentCoroutineContext().ensureActive()
+                    val known = songs.mapTo(HashSet()) { it.trackKey }
+                    val fresh = items.filter { known.add(it.trackKey) }
                     songs = songs + fresh
                     hasMore = more && fresh.isNotEmpty()
                 }
@@ -131,22 +138,28 @@ internal fun ArtistContentScreen(
         }.collect { if (it) loadMore() }
     }
 
+    val albumRows = remember(albums, albumColumns) { albums.chunked(albumColumns) }
+    val songRows = remember(songs, columns) { songs.chunked(columns) }
+    val fileAlbumsByKey = remember(fileAlbums) { fileAlbums.associateBy { it.key } }
+
     DetailPage(title = if (showAlbums) "专辑" else if (librarySongs != null) "歌曲" else "热门歌曲", onBack = onBack, backdrop = backdrop,
         listState = listState, header = {}) {
         if (showAlbums) {
-            itemsIndexed(albums.chunked(albumColumns), key = { _, row -> "${row.first().id}\u0000${row.first().name}" }) { _, row ->
+            itemsIndexed(albumRows, key = { _, row -> "${row.first().id}\u0000${row.first().mid}\u0000${row.first().name}" },
+                contentType = { _, _ -> "album-row" }) { _, row ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = ArtistContentInset, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { album ->
                         AlbumGridCell(album, onClick = { onOpenAlbum(album) }, modifier = Modifier.weight(1f),
-                            destination = fileAlbums.firstOrNull { it.key == album.id }?.destination(album.cover)
+                            destination = fileAlbumsByKey[album.id]?.destination(album.cover)
                                 ?: MusicContainerDestination.Album(album.name, artistName, album.id, pluginId, album.mid, cover = album.cover))
                     }
                     repeat(albumColumns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         } else {
-            itemsIndexed(songs.chunked(columns), key = { _, row -> row.first().id }) { rowIndex, row ->
+            itemsIndexed(songRows, key = { _, row -> row.first().trackKey },
+                contentType = { _, _ -> "song-row" }) { rowIndex, row ->
                 SongPairRow(pair = row, startIndex = rowIndex * columns, columns = columns,
                 ) { index, song ->
                     TrackRow(song = song, onClick = { onPlay(songs, index) }, onMore = { onMore(song) },

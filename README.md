@@ -65,13 +65,15 @@ Melody 是一款开源 Android 音乐播放器，支持本地与 WebDAV 曲库�
 
 ## 开发与构建
 
-项目使用 JDK 21、Android SDK 37.2 和 Gradle Wrapper。默认版本为 2.6.12（84）。
+项目使用 JDK 21、Android SDK 37.2 和 Gradle Wrapper。默认版本为 3.0（85）。
 
 发布包使用 `signing/melody-release.jks`，通过 `MELODY_KEYSTORE_PASSWORD`、`MELODY_KEY_PASSWORD` 和 `MELODY_KEY_ALIAS` 配置签名，或在本地提供 `signing/release.properties`。签名资料不提交到仓库。
 
 ```sh
 ./gradlew :app:assembleRelease
 ```
+
+正式包启用 R8 代码优化与资源裁剪，仅包含 `arm64-v8a`，关闭调试标记和开发测试数据。开发测试开关仅对 Debug 构建生效。
 
 `third_party/miuix-nav` 包含项目使用的 Android 导航源码与局部渲染修复，来源、修改说明和 Apache-2.0 许可证保留在该目录中。
 

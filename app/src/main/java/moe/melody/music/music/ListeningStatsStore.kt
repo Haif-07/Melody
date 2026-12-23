@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import moe.melody.music.R
+import moe.melody.music.BuildConfig
 import org.json.JSONObject
 
 data class ListeningDay(val date: LocalDate, val durationMs: Long = 0L, val plays: Long = 0L)
@@ -53,7 +53,7 @@ object ListeningStatsStore {
         database = StatsDatabase(context.applicationContext)
         refresh()
         // Development fixtures must be explicitly enabled when building a test package.
-        if (!context.resources.getBoolean(R.bool.listening_demo_data)) return
+        if (!BuildConfig.LISTENING_DEMO_DATA) return
         scope.launch {
             MusicLibrary.awaitReady()
             runCatching {

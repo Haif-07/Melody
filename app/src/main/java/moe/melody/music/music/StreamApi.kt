@@ -134,11 +134,19 @@ internal object SourceApi {
         )
     }
 
-    suspend fun search(plugin: MusicFreePlugin, keyword: String, type: String, page: Int): List<JSONObject> {
+    suspend fun search(plugin: MusicFreePlugin, keyword: String, type: String, page: Int,
+        requireResult: Boolean = false): List<JSONObject> {
         val kw = keyword.trim()
         if (kw.isBlank()) return emptyList()
-        val obj = call(plugin, "search", kw, page, type) ?: return emptyList()
-        val arr = obj.optJSONArray("data") ?: return emptyList()
+        // Paged search must distinguish a failed/malformed response from a valid empty page.
+        val obj = if (requireResult) {
+            checkNotNull(asObject(MusicFreeRuntime.call(plugin.id, "search", kw, page, type))) {
+                "Music source did not return a search response"
+            }
+        } else call(plugin, "search", kw, page, type) ?: return emptyList()
+        val arr = obj.optJSONArray("data") ?: if (requireResult) {
+            error("Music source did not return search data")
+        } else return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val item = arr.optJSONObject(i) ?: return@mapNotNull null
             rememberItem(plugin, item)
@@ -146,8 +154,9 @@ internal object SourceApi {
         }
     }
 
-    suspend fun songs(plugin: MusicFreePlugin, keyword: String, page: Int): List<Song> =
-        search(plugin, keyword, "music", page).mapNotNull { songFrom(it, plugin) }.distinctBy { it.id }
+    suspend fun songs(plugin: MusicFreePlugin, keyword: String, page: Int,
+        requireResult: Boolean = false): List<Song> =
+        search(plugin, keyword, "music", page, requireResult).mapNotNull { songFrom(it, plugin) }.distinctBy { it.id }
 
     suspend fun media(plugin: MusicFreePlugin, item: JSONObject, br: Int): MediaSource? {
         val obj = call(plugin, "getMediaSource", item, qualityOf(br)) ?: return null
@@ -355,7 +364,7 @@ object StreamApi {
         if (keyword.isBlank()) return emptyList()
         val target = selectedSearchPlugin() ?: return emptyList()
         setActivePlugin(target.id)
-        val result = SourceApi.songs(target, keyword, page).take(count)
+        val result = SourceApi.songs(target, keyword, page, requireResult = true).take(count)
         if (result.isNotEmpty()) onPartial?.invoke(result)
         return result
     }
@@ -494,13 +503,14 @@ object StreamApi {
     suspend fun platformOfPlugin(pluginId: String): String =
         resolvePlugin(pluginId)?.let { MusicFreePlatforms.normalize(it.name) }.orEmpty()
 
-    suspend fun searchPlaylists(        keyword: String,
+    suspend fun searchPlaylists(
+        keyword: String,
         limit: Int = 30,
         offset: Int = 0,
     ): List<SearchPlaylist> {
         val target = selectedSearchPlugin() ?: return emptyList()
         val page = offset / limit.coerceAtLeast(1) + 1
-        return SourceApi.search(target, keyword, "sheet", page).take(limit).mapNotNull { item ->
+        return SourceApi.search(target, keyword, "sheet", page, requireResult = true).take(limit).mapNotNull { item ->
             val id = SourceApi.textOf(item, "id")
             val name = SourceApi.textOf(item, "title", "name")
             if (id.isBlank() || name.isBlank()) return@mapNotNull null

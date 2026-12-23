@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import moe.melody.music.R
+import moe.melody.music.BuildConfig
 import org.json.JSONArray
 
 data class UpdateInfo(
@@ -88,14 +88,14 @@ object UpdateChecker {
             .edit().putBoolean(KEY_STARTUP_PROMPT, value).apply()
     }
 
-    fun isFlowTest(context: Context): Boolean = context.resources.getBoolean(R.bool.update_flow_test)
+    fun isFlowTest(): Boolean = BuildConfig.UPDATE_FLOW_TEST
 
-    fun simulateUpdate(context: Context): Boolean = isFlowTest(context) &&
+    fun simulateUpdate(context: Context): Boolean = isFlowTest() &&
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_SIMULATE_UPDATE, true)
 
     fun setSimulateUpdate(context: Context, value: Boolean) {
-        if (!isFlowTest(context)) return
+        if (!isFlowTest()) return
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_SIMULATE_UPDATE, value).apply()
     }
