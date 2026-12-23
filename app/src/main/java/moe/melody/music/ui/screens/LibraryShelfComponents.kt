@@ -135,14 +135,23 @@ internal fun LibraryAlbumShelf(
     immersive: Boolean = false,
     expandedAlbumKey: String? = null,
     modifier: Modifier = Modifier,
+    onFocusedAlbumChange: (SavedAlbum) -> Unit = {},
+    initialAlbumKey: String? = null,
 ) {
     if (albums.isEmpty()) return
-    val position = rememberSaveable { mutableFloatStateOf((albums.size / 2).toFloat()) }
-    var focusedAlbumKey by rememberSaveable { mutableStateOf(albums[albums.size / 2].key) }
+    val initialKey = rememberSaveable(initialAlbumKey) {
+        initialAlbumKey?.takeIf { key -> albums.any { it.key == key } } ?: albums.random().key
+    }
+    val initialIndex = albums.indexOfFirst { it.key == initialKey }.coerceAtLeast(0)
+    // Keep one position object so scrolling, snapping and hit testing all read
+    // the same state when a new entry selects a different initial album.
+    val position = rememberSaveable { mutableFloatStateOf(initialIndex.toFloat()) }
+    var focusedAlbumKey by rememberSaveable { mutableStateOf(initialKey) }
+    var appliedInitialKey by rememberSaveable { mutableStateOf(initialAlbumKey) }
     val albumKeys = remember(albums) { albums.map { it.key } }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val center by remember(albums.size) {
+    val center by remember(position, albums.size) {
         derivedStateOf { position.floatValue.roundToInt().coerceIn(albums.indices) }
     }
     var retainedExpandedKey by remember { mutableStateOf(expandedAlbumKey) }
@@ -156,10 +165,12 @@ internal fun LibraryAlbumShelf(
     )
     val expandedIndex = albums.indexOfFirst { it.key == (expandedAlbumKey ?: retainedExpandedKey) }
     val selected = albums[if (expandedAlbumKey != null && expandedIndex >= 0) expandedIndex else center]
+    val focusedCallback = rememberUpdatedState(onFocusedAlbumChange)
+    LaunchedEffect(selected) { focusedCallback.value(selected) }
     val playback = if (immersive) {
         val value by remember {
             PlaybackController.state.map { it.song to it.isPlaying }.distinctUntilChanged()
-        }.collectAsState(initial = PlaybackController.state.value.let { it.song to it.isPlaying })
+        }.collectAsState(initial = remember { PlaybackController.state.value.let { it.song to it.isPlaying } })
         value
     } else null
     val nowPlaying = remember(selected, playback?.first) {
@@ -260,11 +271,15 @@ internal fun LibraryAlbumShelf(
                 }
             }
         }
-        LaunchedEffect(albumKeys) {
+        LaunchedEffect(albumKeys, initialAlbumKey) {
             scrollState.stopScroll()
-            val restored = albumKeys.indexOf(focusedAlbumKey)
+            val targetKey = if (initialAlbumKey != null && initialAlbumKey != appliedInitialKey) {
+                initialAlbumKey
+            } else focusedAlbumKey
+            val restored = albumKeys.indexOf(targetKey)
             position.floatValue = if (restored >= 0) restored.toFloat()
             else position.floatValue.coerceIn(0f, lastPosition)
+            appliedInitialKey = initialAlbumKey
             snapshotFlow { position.floatValue.roundToInt().coerceIn(albums.indices) }
                 .collect { focusedAlbumKey = albumKeys[it] }
         }
@@ -448,21 +463,21 @@ internal fun LibraryAlbumShelf(
                                         cornerRadius = AlbumShelfCoverCorner,
                                         insideMargin = PaddingValues(0.dp),
                                         colors = cardGlassColors(),
-                                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                                            shape = coverShape
-                                            shadowElevation = 3.5.dp.toPx()
-                                            ambientShadowColor = Color.Black.copy(alpha = 0.14f)
-                                            spotShadowColor = Color.Black.copy(alpha = 0.20f)
-                                            clip = false
-                                        }.musicContainerSource(
+                                        modifier = Modifier.fillMaxSize().musicContainerSource(
                                             destination = MusicContainerDestination.Album(
                                                 album.name, album.artist, album.albumId, album.pluginId,
                                                 album.albumMid, collectedAlbum = album, cover = cover.orEmpty(),
                                             ),
                                             sourceKey = "shelf:${album.key}", cornerRadius = AlbumShelfCoverCorner,
                                             previewCover = cover,
-                                            enabled = !immersive,
-                                        ).then(if (immersive) Modifier.semantics {
+                                            enabled = !immersive, shape = coverShape,
+                                        ).graphicsLayer {
+                                            shape = coverShape
+                                            shadowElevation = 3.5.dp.toPx()
+                                            ambientShadowColor = Color.Black.copy(alpha = 0.14f)
+                                            spotShadowColor = Color.Black.copy(alpha = 0.20f)
+                                            clip = false
+                                        }.then(if (immersive) Modifier.semantics {
                                             onClick(label = "展开专辑") { openAlbum(page); true }
                                         } else Modifier.clickable(
                                             interactionSource = remember { MutableInteractionSource() },

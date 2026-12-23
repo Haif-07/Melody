@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,8 +41,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -56,11 +60,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
+import moe.melody.music.R
 import moe.melody.music.music.CoverSize
 import moe.melody.music.music.NetCover
 import moe.melody.music.ui.basic.chipBounce
 import moe.melody.music.ui.basic.rememberChipBounce
 import moe.melody.music.ui.components.FavoriteHeartRed
+import moe.melody.music.ui.components.ArtworkBackdropState
 import moe.melody.music.ui.components.LocalMusicContainerPreviewCover
 import moe.melody.music.ui.components.musicArtworkSurface
 import moe.melody.music.ui.components.SkeletonBlock
@@ -71,6 +77,8 @@ import moe.melody.music.ui.player.ShuffleIcon
 import moe.melody.music.ui.effects.miuix.LocalActiveBackdrop
 import moe.melody.music.ui.effects.miuix.LocalCardGlassStyle
 import moe.melody.music.ui.effects.miuix.cardGlass
+import moe.melody.music.ui.theme.artworkCardFallback
+import moe.melody.music.ui.theme.artworkCardSurface
 import moe.melody.music.ui.utils.isAppDarkTheme
 import moe.melody.music.ui.theme.lerpColors
 import top.yukonga.miuix.kmp.basic.Icon
@@ -81,7 +89,6 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.OverseasMusic
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.Colors
@@ -90,6 +97,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal class MusicHeroTitleState {
     var titleBottomY by mutableFloatStateOf(Float.NaN)
     var topBarBottomY by mutableFloatStateOf(Float.NaN)
+    val artwork = ArtworkBackdropState()
 }
 
 internal val LocalMusicHeroTitleState = staticCompositionLocalOf<MusicHeroTitleState?> { null }
@@ -105,16 +113,29 @@ internal fun musicDetailTrackPadding(columns: Int) = PaddingValues(
     top = 8.dp, end = 0.dp, bottom = 8.dp,
 )
 
+internal fun musicAlbumTrackPadding(columns: Int) = PaddingValues(
+    // The number's 32dp slot and menu's 40dp slot have the same centre inset.
+    start = if (columns == 1) MusicDetailContentInset else 0.dp,
+    top = 4.dp, end = 12.dp, bottom = 4.dp,
+)
+
 @Composable
-internal fun MusicDetailTheme(cover: String?, content: @Composable (Colors, LayerBackdrop) -> Unit) {
-    val artwork = rememberAlbumArtwork(cover)
+internal fun MusicDetailTheme(cover: String?, useCardBackground: Boolean = false,
+                             content: @Composable (Colors, LayerBackdrop) -> Unit) {
+    val artwork = rememberAlbumArtwork(cover, excludeNearWhite = useCardBackground)
     val appDark = isAppDarkTheme()
-    val dominant = artwork?.palette?.dominant
-    val dark = dominant?.let { it.luminance() < 0.38f } ?: appDark
-    val targetColors = remember(artwork?.palette, dark) {
+    val dominant = artwork?.palette?.dominant ?: if (!useCardBackground) artwork?.fallbackColor else null
+    // Landscape shelves use the same pale-pixel filtering and surface rule
+    // as the "猜你想听" recommendation cards.
+    val cardBackground = dominant?.let(::artworkCardSurface)
+        ?: artworkCardFallback(MiuixTheme.colorScheme.primary)
+    val dark = if (useCardBackground) cardBackground.luminance() <= 0.179f
+        else dominant?.let { it.luminance() < 0.38f } ?: appDark
+    val targetColors = remember(artwork?.palette, dark, useCardBackground, cardBackground) {
         val base = albumControlColors(artwork?.palette, dark)
-        val surface = dominant?.let(::musicArtworkSurface) ?: base.surface
+        val surface = if (useCardBackground) cardBackground else dominant?.let(::musicArtworkSurface) ?: base.surface
         base.copy(background = surface, surface = surface,
+            primary = if (useCardBackground) base.onSurface else base.primary,
             surfaceContainer = lerp(surface, if (dark) Color.White else Color.Black, 0.08f),
             dividerLine = base.onSurface.copy(alpha = 0.12f))
     }
@@ -154,15 +175,34 @@ internal fun MusicHeroHeader(
     onCoverLongPress: (() -> Unit)? = null,
     actionModifier: Modifier = Modifier,
     actionIconModifier: Modifier = Modifier,
+    selectedActionColor: Color = FavoriteHeartRed,
     loading: Boolean = false,
 ) {
     val scheme = MiuixTheme.colorScheme
     val titleState = LocalMusicHeroTitleState.current
+    val artworkState = titleState?.artwork
+    androidx.compose.runtime.SideEffect {
+        if (artworkState != null && artworkState.sourceKey != cover) {
+            artworkState.sourceKey = cover
+            artworkState.image = null
+        }
+    }
+    DisposableEffect(artworkState) {
+        onDispose {
+            artworkState?.coverBounds = Rect.Zero
+            artworkState?.coverCoordinates = null
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val heroHeight = (maxWidth * if (artistMode) 1.10f else 1.04f).coerceIn(300.dp, 540.dp)
             Box(
-                Modifier.fillMaxWidth().height(heroHeight).combinedClickable(
+                Modifier.fillMaxWidth().height(heroHeight).onGloballyPositioned { coordinates ->
+                    artworkState?.coverCoordinates = coordinates
+                    val origin = coordinates.localToWindow(Offset.Zero)
+                    val end = coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
+                    artworkState?.coverBounds = Rect(origin, end)
+                }.combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = {}, onLongClick = onCoverLongPress,
                 ),
@@ -170,7 +210,18 @@ internal fun MusicHeroHeader(
                 NetCover(cover, modifier = Modifier.fillMaxSize(), corner = 0.dp, maxSize = CoverSize.LARGE.decode,
                     pinned = true, placeholder = true, fadeIn = artistMode,
                     placeholderIcon = (if (artistMode) MiuixIcons.Symbol.ContactsCircle else MiuixIcons.Symbol.OverseasMusic).toImageVector(),
-                    fallbackUrl = LocalMusicContainerPreviewCover.current)
+                    fallbackUrl = LocalMusicContainerPreviewCover.current,
+                    onImageState = artworkState?.let { state -> { _, alpha ->
+                        state.imageAlpha = alpha
+                    } },
+                    onLoadedImage = artworkState?.let { state -> { source, image ->
+                        // Expansion previews may belong to the previous list cover.
+                        // Confirm contrast only from the current header's source.
+                        if (source == cover) {
+                            state.sourceKey = source
+                            state.image = image
+                        }
+                    } })
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Transparent, 0.44f to Color.Transparent,
                     0.78f to scheme.surface.copy(alpha = 0.70f), 1f to scheme.surface,
@@ -209,19 +260,20 @@ internal fun MusicHeroHeader(
             ) else MusicDetailCircle(imageVector = ShuffleIcon, description = "随机播放", onClick = onShuffle)
             val interaction = remember { MutableInteractionSource() }
             val bounce = rememberChipBounce(interaction)
-            val playModifier = if (artistMode) Modifier.size(64.dp) else Modifier.weight(1f).height(50.dp)
+            val playModifier = if (artistMode) Modifier.size(64.dp) else Modifier.width(148.dp).height(50.dp)
             Row(
                 playModifier.chipBounce(bounce).clip(CircleShape)
                     .background(scheme.onSurface).clickable(interactionSource = interaction, indication = null, onClick = onPlay),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(MiuixIcons.Symbol.Play.toImageVector(), contentDescription = "播放全部",
+                Icon(ImageVector.vectorResource(R.drawable.ic_player_play), contentDescription = "播放全部",
                     modifier = Modifier.size(24.dp), tint = scheme.surface)
                 if (!artistMode) Text("播放", modifier = Modifier.padding(start = 8.dp),
                     color = scheme.surface, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
             MusicDetailCircle(actionIcon, actionDescription, onAction,
-                modifier = actionModifier, iconModifier = actionIconModifier, selected = selected, enabled = actionEnabled)
+                modifier = actionModifier, iconModifier = actionIconModifier, selected = selected, enabled = actionEnabled,
+                selectedColor = selectedActionColor)
         }
         if (description.isNotBlank()) {
             MusicDescriptionPreview(description, onInfo)
@@ -241,20 +293,24 @@ internal fun MusicTrackListSkeleton(columns: Int, rows: Int = 4, horizontalInset
 }
 
 @Composable
-internal fun MusicTrackRowSkeleton(columns: Int, row: Int = 0, horizontalInset: Dp = 0.dp) {
+internal fun MusicTrackRowSkeleton(columns: Int, row: Int = 0, horizontalInset: Dp = 0.dp, titleOnly: Boolean = false) {
     val alpha = rememberSkeletonAlpha()
     SongPairRow(pair = List(columns) { it }, startIndex = row * columns, columns = columns,
         modifier = Modifier.padding(horizontal = horizontalInset), edgeInsetEnabled = horizontalInset == 0.dp) { _, _ ->
                 Row(
                     Modifier.fillMaxWidth().padding(start = if (horizontalInset == 0.dp && columns == 1) MusicDetailContentInset else 0.dp,
-                        top = 8.dp, bottom = 8.dp),
+                        top = if (titleOnly) 4.dp else 8.dp,
+                        end = if (titleOnly) 12.dp else 0.dp,
+                        bottom = if (titleOnly) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    SkeletonBlock(Modifier.size(TrackCoverSize), alpha, corner = 8.dp)
+                    if (titleOnly) Box(Modifier.width(32.dp).height(40.dp), contentAlignment = Alignment.Center) {
+                        SkeletonBlock(Modifier.width(16.dp).height(18.dp), alpha)
+                    } else SkeletonBlock(Modifier.size(TrackCoverSize), alpha, corner = 8.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SkeletonBlock(Modifier.fillMaxWidth(0.74f).height(18.dp), alpha)
-                        SkeletonBlock(Modifier.fillMaxWidth(0.46f).height(12.dp), alpha)
+                        if (!titleOnly) SkeletonBlock(Modifier.fillMaxWidth(0.46f).height(12.dp), alpha)
                     }
                     Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                         SkeletonBlock(Modifier.size(18.dp), alpha)
@@ -309,13 +365,15 @@ private fun MusicDetailCircle(
     imageVector: ImageVector, description: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, selected: Boolean = false, enabled: Boolean = true,
     iconModifier: Modifier = Modifier,
+    selectedColor: Color = FavoriteHeartRed,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val bounce = rememberChipBounce(interaction)
-    Box(modifier.size(48.dp).chipBounce(bounce).cardGlass(CircleShape).clip(CircleShape)
+    Box(modifier.size(48.dp)
+        .chipBounce(bounce).cardGlass(CircleShape).clip(CircleShape)
         .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center) {
-        Icon(imageVector, contentDescription = description, modifier = iconModifier.size(24.dp),
-            tint = if (selected) FavoriteHeartRed else MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f))
+        val tint = if (selected) selectedColor else MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f)
+        Icon(imageVector, contentDescription = description, modifier = iconModifier.size(24.dp), tint = tint)
     }
 }

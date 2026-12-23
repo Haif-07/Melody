@@ -19,7 +19,7 @@ internal val LibrarySortKey.hasAlphabetSections: Boolean
         this == LibrarySortKey.ARTIST ||
         this == LibrarySortKey.ALBUM
 
-private val latinTransliterator: Transliterator? by lazy {
+private val latinTransliterators = ThreadLocal.withInitial {
     listOf("Han-Latin; Latin-ASCII", "Han-Latin", "Any-Latin; Latin-ASCII")
         .firstNotNullOfOrNull { id -> runCatching { Transliterator.getInstance(id) }.getOrNull() }
 }
@@ -30,7 +30,7 @@ internal fun alphabetSectionOf(text: String?): String {
     val first = raw.first()
     if (first.isDigit()) return "0"
     if (first in 'A'..'Z' || first in 'a'..'z') return first.uppercaseChar().toString()
-    val transliterated = latinTransliterator?.transliterate(first.toString()).orEmpty()
+    val transliterated = latinTransliterators.get()?.transliterate(first.toString()).orEmpty()
     val initial = transliterated.firstOrNull { it in 'A'..'Z' || it in 'a'..'z' }
     return initial?.uppercaseChar()?.toString() ?: "#"
 }

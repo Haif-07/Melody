@@ -63,6 +63,8 @@ internal object LocalFileMetadata {
             text("ALBUMARTIST", "ALBUM ARTIST", "TPE2", "TP2", "AART"),
             number("TRACKNUMBER", "TRACK", "TRCK", "TRK", "ITRK"),
             number("DISCNUMBER", "DISC", "TPOS", "TPA", "DISKNUMBER"),
+            genres = MusicGenres.normalize(listOf("GENRE", "STYLE", "TCON", "TCO", "©GEN", "IGNR")
+                .flatMap { normalized[normalizeKey(it)].orEmpty() }),
         )
     }
 
@@ -129,6 +131,7 @@ internal object LocalFileMetadata {
         tags.artist?.let { result["ARTIST"] = arrayOf(it) }
         tags.album?.let { result["ALBUM"] = arrayOf(it) }
         tags.albumArtist?.let { result["ALBUMARTIST"] = arrayOf(it) }
+        if (tags.genres.isNotEmpty()) result["GENRE"] = tags.genres.toTypedArray()
         if (tags.trackNumber > 0) result["TRACKNUMBER"] = arrayOf(tags.trackNumber.toString())
         if (tags.discNumber > 0) result["DISCNUMBER"] = arrayOf(tags.discNumber.toString())
         return result.takeIf { it.isNotEmpty() }

@@ -259,7 +259,8 @@ internal fun rememberDynamicColorEnabled(): Boolean {
     val flow = remember {
         MusicLibrary.settings.map { it.dynamicColor }.distinctUntilChanged()
     }
-    val enabled by flow.collectAsState(MusicLibrary.settings.value.dynamicColor)
+    val initial = remember(flow) { MusicLibrary.settings.value.dynamicColor }
+    val enabled by flow.collectAsState(initial)
     return enabled
 }
 
@@ -275,7 +276,7 @@ private fun rememberDynamicColorConfig(): DynamicColorConfig {
             .map { DynamicColorConfig(it.dynamicColor, it.dynamicColorSource) }
             .distinctUntilChanged()
     }
-    val initial = MusicLibrary.settings.value
+    val initial = remember(flow) { MusicLibrary.settings.value }
     val config by flow.collectAsState(DynamicColorConfig(initial.dynamicColor, initial.dynamicColorSource))
     return config
 }

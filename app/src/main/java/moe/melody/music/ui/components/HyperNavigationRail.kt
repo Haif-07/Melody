@@ -15,11 +15,11 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.Item
 import top.yukonga.miuix.kmp.icon.symbol.MultiSplitScreen
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.InsuranceFinance
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -41,9 +41,9 @@ internal fun HyperNavigationRail(
     val tabs = remember(melodyIcon) {
         listOf(
             melodyIcon to "首页",
-            MiuixIcons.Symbol.InsuranceFinance.toImageVector() to "榜单",
             MiuixIcons.Symbol.MultiSplitScreen.toImageVector() to "曲库",
-            MiuixIcons.Symbol.ContactsCircle.toImageVector() to "个人",
+            MiuixIcons.Symbol.InsuranceFinance.toImageVector() to "记录",
+            MiuixIcons.Symbol.Settings.toImageVector() to "设置",
             MiuixIcons.Symbol.Search.toImageVector(SymbolWeights.Demibold) to "搜索",
         )
     }

@@ -9,19 +9,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -41,6 +50,11 @@ data class TopBarSlotFx(
 
 val LocalTopBarSlotFx = compositionLocalOf { TopBarSlotFx() }
 
+internal val LocalTopBarContentColor = compositionLocalOf<Color?> { null }
+
+internal fun topBarContentColor(background: Color): Color =
+    if (background.luminance() <= 0.179f) Color.White else Color(0xFF15151A)
+
 @Composable
 fun topBarSlotAlpha(): Float = LocalTopBarSlotFx.current.alpha
 
@@ -55,7 +69,7 @@ fun TopBarIcon(
         imageVector = symbol.toTopBarVector(),
         contentDescription = contentDescription,
         modifier = Modifier.size(TopBarIconDefaults.Size).topBarSlotGlyph(modifier),
-        tint = tint,
+        tint = LocalTopBarContentColor.current?.copy(alpha = tint.alpha) ?: tint,
     )
 }
 
@@ -70,7 +84,7 @@ fun TopBarIcon(
         imageVector = imageVector,
         contentDescription = contentDescription,
         modifier = Modifier.size(TopBarIconDefaults.Size).topBarSlotGlyph(modifier),
-        tint = tint,
+        tint = LocalTopBarContentColor.current?.copy(alpha = tint.alpha) ?: tint,
     )
 }
 
@@ -133,16 +147,46 @@ fun TopBarGlassAction(
 }
 
 @Composable
-fun TopBarSlotGlassButton(
+internal fun TopBarSlotGlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    appearanceOverride: ArtworkButtonAppearance? = null,
     content: @Composable () -> Unit,
 ) {
+    val contrast = LocalArtworkTopBarContrast.current
+    val fixedAppearance = appearanceOverride ?: LocalFixedTopBarButtonAppearance.current
+    val surfaceAlpha = topBarSlotAlpha()
+    if (contrast == null && fixedAppearance == null) {
+        GlassIconButton(onClick = onClick, modifier = modifier, surfaceAlpha = surfaceAlpha, content = content)
+        return
+    }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    var buttonCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val appearanceState = remember(contrast, contrast?.sourceKey) { ArtworkButtonAppearanceState() }
+    val candidate = if (fixedAppearance == null && appearanceState.confirmed == null) contrast?.buttonAppearance(
+        buttonCoordinates?.let { contrast.buttonBounds(it) } ?: bounds,
+    ) else null
+    SideEffect { appearanceState.confirm(candidate) }
+    val appearance = fixedAppearance ?: appearanceState.confirmed ?: candidate
+        ?: ArtworkButtonAppearance(MiuixTheme.colorScheme.surface.luminance() <= 0.179f)
+    val material = remember(appearance) { appearance.material() }
     GlassIconButton(
         onClick = onClick,
-        modifier = modifier,
-        surfaceAlpha = topBarSlotAlpha(),
-        content = content,
+        inheritTopBarMaterial = false,
+        material = material,
+        fill = appearance.fill,
+        stroke = GlassEdgeStrokes.forTheme(appearance.lightIcons,
+            GlassEdgeStrokes.SmallLight, GlassEdgeStrokes.SmallDark),
+        modifier = modifier.then(if (fixedAppearance == null) Modifier.onGloballyPositioned { coordinates ->
+            buttonCoordinates = coordinates
+            bounds = contrast?.buttonBounds(coordinates) ?: Rect.Zero
+        } else Modifier),
+        surfaceAlpha = surfaceAlpha,
+        content = {
+            CompositionLocalProvider(LocalTopBarContentColor provides appearance.iconColor) {
+                content()
+            }
+        },
     )
 }
 

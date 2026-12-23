@@ -22,7 +22,7 @@ import org.json.JSONObject
 
 object LocalLibrary {
     private const val CACHE_FILE = "local_library.json"
-    private const val CACHE_VERSION = 5
+    private const val CACHE_VERSION = 6
     private const val UNKNOWN = "未知"
     private const val UNKNOWN_TAG = "<unknown>"
     private const val CUSTOM_FOLDER_MAX_DEPTH = 8
@@ -95,6 +95,8 @@ object LocalLibrary {
                     clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)),
                     clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)),
                     clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)),
+                    genres = MusicGenres.normalize(listOfNotNull(
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE))),
                 ),
                 durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L,
@@ -116,6 +118,7 @@ object LocalLibrary {
                 clean(tags.albumArtist) ?: platform.tags.albumArtist,
                 tags.trackNumber,
                 tags.discNumber,
+                genres = tags.genres.ifEmpty { platform.tags.genres },
             ),
         )
     }
@@ -155,8 +158,7 @@ object LocalLibrary {
                         ?.let { song -> restoreLocalFileMetadata(app, song) }
                         ?.let { song ->
                             when {
-                                version < 4 -> refreshFileTags(app, song)
-                                version < CACHE_VERSION -> refreshWaveProperties(app, song)
+                                version < CACHE_VERSION -> refreshFileTags(app, song)
                                 else -> song
                             }
                         }
@@ -184,18 +186,8 @@ object LocalLibrary {
             albumArtist = props.tags.albumArtist ?: song.albumArtist,
             trackNumber = props.tags.trackNumber.takeIf { it > 0 } ?: song.trackNumber,
             discNumber = props.tags.discNumber.takeIf { it > 0 } ?: song.discNumber,
-        )
-    }
-
-    private fun refreshWaveProperties(app: Context, song: Song): Song {
-        val uri = runCatching { Uri.parse(song.localUri) }.getOrNull() ?: return song
-        val wave = LocalFileMetadata.waveProperties(app, uri) ?: return song
-        return song.copy(
-            durationMs = wave.durationMs,
-            bitrateKbps = wave.bitrateKbps,
-            sampleRateHz = wave.sampleRateHz,
-            bitDepth = wave.bitDepth,
-            qualityLabel = if (wave.bitDepth >= 24 && wave.sampleRateHz >= 44_100) "Hi-Res" else "SQ",
+            genres = props.tags.genres.ifEmpty { song.genres },
+            qualityLabel = qualityLabelOf(uri.lastPathSegment.orEmpty(), props).ifBlank { song.qualityLabel },
         )
     }
 
@@ -370,6 +362,7 @@ object LocalLibrary {
                     albumArtist = props.tags.albumArtist.orEmpty(),
                     trackNumber = props.tags.trackNumber,
                     discNumber = props.tags.discNumber,
+                    genres = props.tags.genres,
                 )
                 out.putIfAbsent(identity(song), song)
             }
@@ -471,6 +464,7 @@ object LocalLibrary {
             albumArtist = tags.albumArtist.orEmpty(),
             trackNumber = tags.trackNumber,
             discNumber = tags.discNumber,
+            genres = tags.genres,
         )
     }
 
@@ -524,6 +518,7 @@ object LocalLibrary {
             albumArtist = tags.albumArtist.orEmpty(),
             trackNumber = tags.trackNumber,
             discNumber = tags.discNumber,
+            genres = tags.genres,
         )
     }
 

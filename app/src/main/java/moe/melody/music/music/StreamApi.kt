@@ -130,6 +130,7 @@ internal object SourceApi {
             albumId = textOf(item, "albumId", "albumid", "albumID", "albumMID"),
             albumMid = textOf(item, "albumMid", "albummid", "albumMID"),
             songMid = textOf(item, "songmid", "songMid", "mid"),
+            genres = MusicGenres.fromJson(item),
         )
     }
 
@@ -1409,6 +1410,7 @@ object StreamApi {
             source = matched.source,
             lyricId = matched.lyricId.ifBlank { matched.id },
             artistIds = matched.artistIds,
+            genres = matched.genres.ifEmpty { song.genres },
             albumId = matched.albumId,
         )
     }

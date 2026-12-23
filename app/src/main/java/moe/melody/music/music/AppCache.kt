@@ -1,4 +1,4 @@
-﻿package moe.melody.music.music
+package moe.melody.music.music
 
 import android.content.Context
 import java.io.File
@@ -64,6 +64,8 @@ object AppCache {
         StreamApi.clearCaches()
         ListenMoeController.clearMatchCache()
         FollowedArtistAvatarCache.clear(app)
+        ArtistArtworkColorCache.clear()
+        ArtworkColorCache.clear()
 
         if (!MusicLibrary.settings.value.webdavCacheWhileListening) {
             WebDavApi.clearOfflineCache(app)

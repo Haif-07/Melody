@@ -3,10 +3,12 @@ package moe.melody.music.music
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.min
+import java.util.Locale
 
 data class BasicTags(
     val title: String?, val artist: String?, val album: String?,
     val albumArtist: String? = null, val trackNumber: Int = 0, val discNumber: Int = 0,
+    val genres: List<String> = emptyList(),
 ) {
     companion object {
         val EMPTY = BasicTags(null, null, null)
@@ -18,7 +20,7 @@ object LocalTagReader {
 
     fun read(head: ByteArray, ext: String): BasicTags {
         if (head.size < 4) return BasicTags.EMPTY
-        return when (ext.lowercase()) {
+        return when (ext.lowercase(Locale.ROOT)) {
             "mp3" -> parseId3(head)
             "flac" -> parseFlac(head)
             else -> BasicTags.EMPTY
@@ -41,6 +43,7 @@ object LocalTagReader {
         val flags = b[5].toInt() and 0xFF
         if (major >= 3 && (flags and 0x40) != 0 && pos + 4 <= b.size) {
             val ext = if (major == 4) ByteRead.synchsafe(b, pos) else ByteRead.beInt(b, pos, 4)
+            if (ext < 0 || ext > b.size - pos - 4) return BasicTags.EMPTY
             pos += 4 + ext
         }
 
@@ -51,6 +54,7 @@ object LocalTagReader {
         var title: String? = null
         var artist: String? = null
         var album: String? = null
+        val genres = mutableListOf<String>()
 
         while (pos + headerLen <= b.size) {
             var allZero = true
@@ -66,32 +70,34 @@ object LocalTagReader {
                 else -> ByteRead.beInt(b, pos + idLen, 3)
             }
             val dataStart = pos + headerLen
-            if (size <= 0 || dataStart > b.size) break
+            if (size <= 0 || size > b.size - dataStart) break
 
             val key = when (id) {
                 "TIT2", "TT2" -> 1
                 "TPE1", "TP1" -> 2
                 "TALB", "TAL" -> 3
+                "TCON", "TCO" -> 4
                 else -> 0
             }
             if (key != 0 && dataStart < b.size) {
                 val enc = b[dataStart].toInt() and 0xFF
-                val end = min(dataStart + size, b.size)
+                val end = dataStart + size
                 val text = decodeText(b, dataStart + 1, end, enc)
                 when (key) {
                     1 -> if (title.isNullOrBlank()) title = text
                     2 -> if (artist.isNullOrBlank()) artist = text
                     3 -> if (album.isNullOrBlank()) album = text
+                    4 -> genres += text
                 }
             }
 
             pos = dataStart + size
-            if (!title.isNullOrBlank() && !artist.isNullOrBlank() && !album.isNullOrBlank()) break
         }
         return BasicTags(
             title?.takeIf { it.isNotBlank() }?.trim(),
             artist?.takeIf { it.isNotBlank() }?.trim(),
             album?.takeIf { it.isNotBlank() }?.trim(),
+            genres = MusicGenres.normalize(genres),
         )
     }
 
@@ -116,7 +122,7 @@ object LocalTagReader {
                 3 -> String(b, start, end - start, Charsets.UTF_8)
                 else -> String(b, start, end - start, Charsets.ISO_8859_1)
             }.trim('\u0000').trim()
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             ""
         }
     }
@@ -130,31 +136,40 @@ object LocalTagReader {
             val body = pos + 4
             if (body + len > b.size) break
             if (type == 4) {
+                val end = body + len
+                // Lengths belong to this metadata block, not the remainder of
+                // the audio file. Check by subtraction to avoid Int overflow.
+                if (len < 8) break
                 var p = body
-                p += 4 + ByteRead.leInt(b, p)
-                if (p + 4 > b.size) break
+                val vendorLength = ByteRead.leInt(b, p)
+                p += 4
+                if (vendorLength < 0 || vendorLength > end - p - 4) break
+                p += vendorLength
                 val count = ByteRead.leInt(b, p)
                 p += 4
                 var title: String? = null
                 var artist: String? = null
                 var album: String? = null
-                repeat(min(count, 256).coerceAtLeast(0)) {
-                    if (p + 4 > b.size) return@repeat
+                val genres = mutableListOf<String>()
+                var remaining = min(count, 256).coerceAtLeast(0)
+                while (remaining-- > 0) {
+                    if (end - p < 4) break
                     val l = ByteRead.leInt(b, p)
                     p += 4
-                    if (l < 0 || p + l > b.size) return@repeat
+                    if (l < 0 || l > end - p) break
                     val entry = String(b, p, l, Charsets.UTF_8)
                     p += l
                     val eq = entry.indexOf('=')
                     if (eq > 0) {
-                        when (entry.substring(0, eq).uppercase()) {
+                        when (entry.substring(0, eq).uppercase(Locale.ROOT)) {
                             "TITLE" -> if (title == null) title = entry.substring(eq + 1)
                             "ARTIST" -> if (artist == null) artist = entry.substring(eq + 1)
                             "ALBUM" -> if (album == null) album = entry.substring(eq + 1)
+                            "GENRE", "STYLE" -> genres += entry.substring(eq + 1)
                         }
                     }
                 }
-                return BasicTags(title, artist, album)
+                return BasicTags(title, artist, album, genres = MusicGenres.normalize(genres))
             }
             pos = body + len
         }

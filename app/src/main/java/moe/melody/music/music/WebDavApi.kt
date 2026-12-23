@@ -2,6 +2,7 @@ package moe.melody.music.music
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -11,6 +12,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.MediaType
@@ -179,12 +181,30 @@ object WebDavApi {
     suspend fun enrichSongs(songs: List<Song>, onUpdate: (List<Song>) -> Unit) =
         withContext(Dispatchers.IO) {
             val ctx = appContext ?: return@withContext
-            var current = songs
-            for (song in songs) {
-                if (CloudTags.read(ctx, song.remotePath) != null) continue
+            val current = songs.toMutableList()
+            var unpublished = 0
+            var publishedAt = SystemClock.elapsedRealtime()
+            for ((index, song) in songs.withIndex()) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (CloudTags.read(ctx, song.remotePath)?.genresRead == true) continue
                 val tags = CloudTags.fetch(ctx, song.remotePath) ?: continue
-                current = current.map { if (it.id == song.id) CloudTags.apply(it, tags) else it }
-                val snapshot = current
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val enriched = CloudTags.apply(song, tags)
+                if (enriched == song) continue
+                current[index] = enriched
+                unpublished++
+                // Avoid copying and reindexing the entire library for every
+                // track. Slow downloads still publish their progress promptly.
+                val now = SystemClock.elapsedRealtime()
+                if (unpublished >= 16 || now - publishedAt >= 250L) {
+                    val snapshot = current.toList()
+                    withContext(Dispatchers.Main) { onUpdate(snapshot) }
+                    unpublished = 0
+                    publishedAt = now
+                }
+            }
+            if (unpublished > 0) {
+                val snapshot = current.toList()
                 withContext(Dispatchers.Main) { onUpdate(snapshot) }
             }
         }

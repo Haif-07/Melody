@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -51,7 +51,6 @@ import moe.melody.music.music.PlaybackController
 import moe.melody.music.music.Song
 import moe.melody.music.ui.utils.rememberSetting
 import moe.melody.music.music.StreamApi
-import moe.melody.music.ui.effects.miuix.cardGlass
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -127,6 +126,7 @@ fun TrackRow(
 
     forceSourceTag: Boolean = false,
     showAlbum: Boolean = true,
+    showSubtitle: Boolean = true,
     trackNumber: Int? = null,
 
     showMoreButton: Boolean = true,
@@ -140,13 +140,18 @@ fun TrackRow(
     val showSourceTags = rememberSetting { it.showSourceTags } || forceSourceTag
 
     val playbackState = PlaybackController.state.collectAsState()
-    val playingSongId by remember { derivedStateOf { playbackState.value.song?.id } }
-    val isCurrentSong = highlightCurrentSong && playingSongId != null && playingSongId == song.id
-
-    val coverStamp = CoverOverrideStore.revision.intValue
-    val coverUrl = remember(song, coverStamp) {
-        StreamApi.coverUrl(song, CoverSize.SMALL.request).ifBlank { null }
+    val currentSong by remember(song.source, song.id) {
+        derivedStateOf {
+            val playing = playbackState.value.song
+            playing != null && playing.id == song.id && playing.source == song.source
+        }
     }
+    val isCurrentSong = highlightCurrentSong && currentSong
+
+    val coverUrl = if (showCover) {
+        val coverStamp = CoverOverrideStore.revision.intValue
+        remember(song, coverStamp) { StreamApi.coverUrl(song, CoverSize.SMALL.request).ifBlank { null } }
+    } else null
 
     val selectionBleedStart = LocalSongCellSelectionBleedStart.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -207,7 +212,7 @@ fun TrackRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
+                if (showSubtitle) Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -286,15 +291,16 @@ fun TrackRow(
 private fun TrackNumberBadge(number: Int) {
     Box(
         modifier = Modifier
-            .size(TrackCoverSize)
-            .cardGlass(CircleShape),
+            .width(32.dp)
+            .height(TrackTrailingSlot),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = number.toString(),
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }

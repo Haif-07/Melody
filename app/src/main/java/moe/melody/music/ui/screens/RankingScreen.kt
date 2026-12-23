@@ -21,12 +21,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.melody.music.music.CoverSize
-import moe.melody.music.music.MusicFreePluginStore
 import moe.melody.music.music.NetCover
 import moe.melody.music.music.StreamApi
 import moe.melody.music.ui.basic.chipBounce
@@ -47,14 +41,13 @@ import moe.melody.music.ui.components.RefreshIndicator
 import moe.melody.music.ui.utils.artistAlbumColumns
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.InsuranceFinance
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-
-private const val RankingLimit = 50
 
 @Composable
 fun RankingScreen(
@@ -67,21 +60,8 @@ fun RankingScreen(
     contentStartInset: Dp = 0.dp,
     contentEndInset: Dp = 0.dp,
 ) {
-    val plugins by MusicFreePluginStore.plugins.collectAsState()
-    val primaryId = remember(plugins) {
-        plugins.filter { it.enabled }.minByOrNull { it.order }?.id.orEmpty()
-    }
-
-    var items by remember { mutableStateOf<List<StreamApi.TrendItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-
-    LaunchedEffect(primaryId, active) {
-        if (!active) return@LaunchedEffect
-        loading = items.isEmpty()
-        val boards = runCatching { StreamApi.rankingBoards(RankingLimit) }.getOrDefault(emptyList())
-        items = boards
-        loading = false
-    }
+    val boards = rememberOnlinePlaylistBoards(rankings = true, active = active)
+    val items = boards.items
 
     val gridState = rememberLazyGridState()
 
@@ -92,11 +72,11 @@ fun RankingScreen(
             start = 20.dp + contentStartInset,
             end = 20.dp + contentEndInset,
             top = topInset + 12.dp,
-            bottom = PlayBarTopReserve + 24.dp,
+            bottom = maxOf(bottomInset, PlayBarTopReserve) + 24.dp,
         )
 
         when {
-            loading && items.isEmpty() -> Box(
+            boards.loading && items.isEmpty() -> Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = topInset, bottom = bottomInset + 12.dp),
@@ -111,10 +91,13 @@ fun RankingScreen(
                     .padding(top = topInset, bottom = bottomInset + 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                EmptyHint(
-                    text = "暂无榜单",
-                    icon = MiuixIcons.Symbol.InsuranceFinance.toImageVector(),
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    EmptyHint(
+                        text = if (boards.failed) "榜单加载失败" else "暂无榜单",
+                        icon = MiuixIcons.Symbol.InsuranceFinance.toImageVector(),
+                    )
+                    TextButton("重试", onClick = boards::retry)
+                }
             }
 
             else -> LazyVerticalGrid(
@@ -131,7 +114,7 @@ fun RankingScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(items, key = { it.id }) { item ->
+                items(items, key = { it.id }, contentType = { "ranking" }) { item ->
                     RankingCard(
                         item = item,
                         active = active,
@@ -145,7 +128,7 @@ fun RankingScreen(
 }
 
 @Composable
-private fun RankingCard(
+internal fun RankingCard(
     item: StreamApi.TrendItem,
     active: Boolean,
     onClick: () -> Unit,

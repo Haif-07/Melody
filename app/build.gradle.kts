@@ -29,6 +29,18 @@ android {
             providers.gradleProperty("updateFlowTest")
                 .map { it.toBoolean().toString() }.getOrElse("false"),
         )
+        resValue(
+            "bool",
+            "artwork_contrast_test_album",
+            providers.gradleProperty("artworkContrastTestAlbum")
+                .map { it.toBoolean().toString() }.getOrElse("false"),
+        )
+        resValue(
+            "bool",
+            "listening_demo_data",
+            providers.gradleProperty("listeningDemoData")
+                .map { it.toBoolean().toString() }.getOrElse("false"),
+        )
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -153,7 +165,7 @@ dependencies {
     implementation(libs.miuix.preference)
     implementation(libs.miuix.glass)
     implementation(libs.miuix.icons.symbol)
-    implementation(libs.miuix.nav)
+    implementation(project(":miuix-nav"))
 
     implementation(libs.navigationevent.compose)
 
@@ -181,4 +193,9 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+// The patched Android runtime supplies these same upstream navigation classes.
+configurations.configureEach {
+    exclude(group = "top.yukonga.miuix.kmp", module = "miuix-nav-android")
 }

@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -75,7 +74,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -120,10 +118,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -163,35 +159,37 @@ import moe.melody.music.music.SearchHistoryStore
 import moe.melody.music.music.StreamApi
 import moe.melody.music.music.SongRecommender
 import moe.melody.music.ui.utils.contentFraction
-import moe.melody.music.ui.utils.responsiveColumnCount
 import moe.melody.music.ui.utils.songColumns
-import top.yukonga.miuix.kmp.utils.overScrollHorizontal
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import moe.melody.music.ui.components.CardInfoAction
 import moe.melody.music.ui.components.CardInfoSection
+import moe.melody.music.ui.components.SectionArrowHeading
+import moe.melody.music.music.HomeModule
+import top.yukonga.miuix.kmp.basic.TextButton
 import moe.melody.music.ui.components.SectionHeading
 import moe.melody.music.ui.components.SectionSpacing
 import moe.melody.music.ui.components.MusicContainerDestination
 import moe.melody.music.ui.components.musicContainerSource
 import moe.melody.music.ui.components.formatTime
-import moe.melody.music.ui.player.AlbumPaletteExtractor
+import moe.melody.music.music.ArtworkColorCache
+import moe.melody.music.music.trackKey
+import moe.melody.music.ui.theme.artworkCardFallback
+import moe.melody.music.ui.theme.artworkCardSurface
 import moe.melody.music.ui.effects.miuix.cardGlass
 import moe.melody.music.ui.effects.miuix.cardGlassColors
 import moe.melody.music.ui.effects.miuix.rememberSquircleShape
 
 internal val PlayBarTopReserve = 133.dp
 
-private const val BoardCardCount = 60
+private const val BoardCardCount = 4
 private val RecommendCardGap = 28.dp
 private const val RecommendCardAngle = 50f
 private val RecommendCardOutline = Brush.linearGradient(listOf(
     Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.18f),
 ))
-private fun recommendCardFallback(primary: Color): Color =
-    if (primary.luminance() > 0.60f) Color(0xFF52627C) else primary
 private enum class RecommendSectionState { Loading, Empty, Ready }
 
 private object RecommendStore {
@@ -210,6 +208,8 @@ fun ExploreScreen(
     onMore: (Song) -> Unit,
     onOpenAlbum: (Song) -> Unit,
     onOpenPlaylist: (StreamApi.TrendItem) -> Unit = {},
+    onOpenRecommendedPlaylists: () -> Unit = {},
+    onOpenRankings: () -> Unit = {},
     onOpenRadio: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenLocalLibrary: () -> Unit = {},
@@ -232,6 +232,8 @@ fun ExploreScreen(
     val favorites by MusicLibrary.favorites.collectAsState()
     val followedArtists by MusicLibrary.followedArtists.collectAsState()
     val settings by MusicLibrary.settings.collectAsState()
+    var showCustomize by remember { mutableStateOf(false) }
+    val homeModules = settings.homeModuleOrder.filterNot { it in settings.hiddenHomeModules }
     val plugins by MusicFreePluginStore.plugins.collectAsState()
     val enabledSourceKey = remember(plugins) {
         plugins.filter { it.enabled }.sortedBy { it.order }
@@ -328,17 +330,22 @@ fun ExploreScreen(
     val recommendationMotion = remember { ValueAnimator.areAnimatorsEnabled() }
     val recommendCovers = remember(recommendSongs, coverRevision) {
         recommendSongs.associate { song ->
-            song.id to StreamApi.coverUrl(song, CoverSize.MEDIUM.request).ifBlank { null }
+            song.trackKey to StreamApi.coverUrl(song, CoverSize.MEDIUM.request).ifBlank { null }
         }
     }
     val recommendColors = remember { mutableStateMapOf<String, Color?>() }
-    val recommendFallback = recommendCardFallback(scheme.primary)
+    val recommendFallback = artworkCardFallback(scheme.primary)
 
     var boardPool by remember { mutableStateOf<List<StreamApi.TrendItem>>(emptyList()) }
     var recommendBoards by remember { mutableStateOf<List<StreamApi.TrendItem>>(emptyList()) }
 
     val primarySourceId = remember(plugins) {
         plugins.filter { it.enabled }.minByOrNull { it.order }?.id.orEmpty()
+    }
+    var rankingPreview by remember { mutableStateOf<List<StreamApi.TrendItem>>(emptyList()) }
+    LaunchedEffect(primarySourceId, active, settings.hiddenHomeModules) {
+        if (!active || HomeModule.RANKINGS in settings.hiddenHomeModules) return@LaunchedEffect
+        rankingPreview = runCatching { StreamApi.rankingBoards(4) }.getOrDefault(emptyList())
     }
     val preferenceKey = if (settings.playlistPreferenceEnabled) settings.playlistPreferences.joinToString("\n") else ""
     LaunchedEffect(primarySourceId, preferenceKey) {
@@ -411,15 +418,14 @@ fun ExploreScreen(
         if (!active) return@LaunchedEffect
         val urls = recommendCovers.values.filterNotNull().distinct()
         val currentCover = recommendSongs.getOrNull(recommendPagerState.currentPage)
-            ?.let { recommendCovers[it.id] }
+            ?.let { recommendCovers[it.trackKey] }
         val prioritized = listOfNotNull(currentCover) + urls.filterNot { it == currentCover }
         prioritized.forEach { url ->
             if (url in recommendColors) return@forEach
             try {
                 val bitmap = CoverLoader.pin(url, CoverSize.MEDIUM.decode) ?: return@forEach
-                val color = withContext(Dispatchers.Default) {
-                    AlbumPaletteExtractor.paletteOf(bitmap.asAndroidBitmap(), excludeNearWhite = true)?.dominant
-                }
+                val color = ArtworkColorCache.sample(url, bitmap, excludeNearWhite = true).palette
+                    ?.dominant?.let(::artworkCardSurface)
                 // Null also marks a fully pale cover as processed; its card uses
                 // the themed fallback instead of retrying or becoming white.
                 recommendColors[url] = color
@@ -435,12 +441,12 @@ fun ExploreScreen(
     val fraction = contentFraction(columns)
 
     val titlePad = 26.dp
-    val cardPad = 16.dp
+    val cardPad = RecommendedPlaylistCardPadding
     val cardShape = rememberSquircleShape(20.dp)
     val cardColors = cardGlassColors()
     val pageScrollState = rememberLazyStaggeredGridState()
 
-        Box(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
@@ -450,7 +456,7 @@ fun ExploreScreen(
                         .coerceIn(0f, recommendSongs.lastIndex.toFloat())
                     val from = floor(position).toInt()
                     val to = (from + 1).coerceAtMost(recommendSongs.lastIndex)
-                    fun colorAt(index: Int): Color = recommendCovers[recommendSongs[index].id]
+                    fun colorAt(index: Int): Color = recommendCovers[recommendSongs[index].trackKey]
                         ?.let { recommendColors[it] } ?: recommendFallback
                     val color = lerp(colorAt(from), colorAt(to), position - from)
                     val strength = if (scheme.surface.luminance() > 0.5f) 0.48f else 0.34f
@@ -505,13 +511,8 @@ fun ExploreScreen(
             ),
         ) {
             val landscape = maxWidth > maxHeight
-            val boardColumns = responsiveColumnCount(
-                availableWidth = maxWidth,
-                horizontalPadding = cardPad * 2 + contentStartInset + contentEndInset,
-                minimumCellWidth = 150.dp,
-                spacing = 12.dp,
-                minimumColumns = if (landscape) 3 else 2,
-                maximumColumns = if (landscape) 6 else 4,
+            val boardColumns = recommendedPlaylistColumns(
+                maxWidth, landscape, contentStartInset, contentEndInset,
             )
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(boardColumns),
@@ -529,190 +530,196 @@ fun ExploreScreen(
                 horizontalArrangement = Arrangement.spacedBy(-cardPad),
                 verticalItemSpacing = 0.dp,
             ) {
-                item(key = "recommend", span = StaggeredGridItemSpan.FullLine) {
-                Column(Modifier.fillMaxWidth()) {
-                SectionHeading(
-                    text = "猜你想听",
-                    startPadding = titlePad,
-                    endPadding = titlePad,
-                    modifier = Modifier.onSizeChanged {
-                        recommendHeadingHeight = with(density) { it.height.toDp() }
-                    },
-                )
-
-                AnimatedContent(
-                    targetState = recommendSection,
-                    transitionSpec = {
-                        (
-                            fadeIn(animationSpec = tween(260)) + slideInVertically(
-                                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                            ) { h -> h / 10 }
-                            ).togetherWith(
-                            fadeOut(animationSpec = tween(170)),
-                        ).using(
-                            SizeTransform(clip = false) { _, _ ->
-                                tween(300, easing = FastOutSlowInEasing)
+                homeModules.forEach { module ->
+                    if (module == HomeModule.RECOMMENDATIONS) {
+                        item(key = "recommend", span = StaggeredGridItemSpan.FullLine) {
+                        Column(Modifier.fillMaxWidth()) {
+                        SectionHeading(
+                            text = "猜你想听",
+                            startPadding = titlePad,
+                            endPadding = titlePad,
+                            modifier = Modifier.onSizeChanged {
+                                recommendHeadingHeight = with(density) { it.height.toDp() }
                             },
                         )
-                    },
-                    label = "recommendSection",
-                ) { section ->
-                    if (section == RecommendSectionState.Empty) {
-                        Card(
-                            cornerRadius = 20.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = cardPad, end = cardPad)
-                                .cardGlass(cardShape),
 
-                            insideMargin = PaddingValues(0.dp),
-                            colors = cardColors,
-                        ) {
-                            CardInfoSection(
-                                icon = MiuixIcons.Symbol.Album1.toImageVector(),
-                                title = "还没有推荐歌曲",
-                                subtitle = if (enabledSourceKey.isBlank()) "添加音源，或播放、收藏一些歌曲后再来看看"
-                                    else "暂时没有符合条件的歌曲，可以先播放、收藏歌曲或关注艺人",
+                        AnimatedContent(
+                            targetState = recommendSection,
+                            transitionSpec = {
+                                (
+                                    fadeIn(animationSpec = tween(260)) + slideInVertically(
+                                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                    ) { h -> h / 10 }
+                                    ).togetherWith(
+                                    fadeOut(animationSpec = tween(170)),
+                                ).using(
+                                    SizeTransform(clip = false) { _, _ ->
+                                        tween(300, easing = FastOutSlowInEasing)
+                                    },
+                                )
+                            },
+                            label = "recommendSection",
+                        ) { section ->
+                            if (section == RecommendSectionState.Empty) {
+                                Card(
+                                    cornerRadius = 20.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = cardPad, end = cardPad)
+                                        .cardGlass(cardShape),
 
-                                actions = listOf(
-                                    CardInfoAction("添加 MusicFree 音源", onClick = onOpenSourceSettings),
-                                    CardInfoAction("搜索歌曲", onClick = onOpenSearch),
-                                    CardInfoAction("扫描本地歌曲", onClick = onOpenLocalLibrary),
-                                    CardInfoAction("配置 WebDAV 服务器", onClick = onOpenCloudServers),
-                                    CardInfoAction("个性化应用设置", onClick = onOpenSettings),
-                                ),
-                            )
-                        }
-                    } else {
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val naturalCardWidth = minOf(380.dp, maxWidth * 0.84f)
-                            val naturalCoverSize = (naturalCardWidth - 28.dp).coerceAtLeast(1.dp)
-                            val textHeight = with(density) {
-                                (16.sp.toPx() + 26.sp.toPx() * 2f + 16.sp.toPx()).toDp()
-                            }
-                            val compact = recommendMaxHeight < naturalCoverSize + textHeight + 108.dp
-                            // Preserve square artwork. If a short window needs a smaller
-                            // card, reduce both dimensions together instead of cropping its height.
-                            val cardChrome = 28.dp + textHeight + 44.dp +
-                                (if (compact) 24.dp else 36.dp)
-                            val cardWidth = minOf(naturalCardWidth,
-                                (recommendMaxHeight - cardChrome + 28.dp).coerceAtLeast(minOf(220.dp, naturalCardWidth)),
-                            )
-                            val sidePadding = (maxWidth - cardWidth) / 2
-                            if (section == RecommendSectionState.Loading) {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                    RecommendCardSkeleton(compact, active,
-                                        Modifier.width(cardWidth))
+                                    insideMargin = PaddingValues(0.dp),
+                                    colors = cardColors,
+                                ) {
+                                    CardInfoSection(
+                                        icon = MiuixIcons.Symbol.Album1.toImageVector(),
+                                        title = "还没有推荐歌曲",
+                                        subtitle = if (enabledSourceKey.isBlank()) "添加音源，或播放、收藏一些歌曲后再来看看"
+                                            else "暂时没有符合条件的歌曲，可以先播放、收藏歌曲或关注艺人",
+
+                                        actions = listOf(
+                                            CardInfoAction("添加 MusicFree 音源", onClick = onOpenSourceSettings),
+                                            CardInfoAction("搜索歌曲", onClick = onOpenSearch),
+                                            CardInfoAction("扫描本地歌曲", onClick = onOpenLocalLibrary),
+                                            CardInfoAction("配置 WebDAV 服务器", onClick = onOpenCloudServers),
+                                            CardInfoAction("个性化应用设置", onClick = onOpenSettings),
+                                        ),
+                                    )
                                 }
                             } else {
-                            HorizontalPager(
-                                state = recommendPagerState,
-                                pageSize = PageSize.Fixed(cardWidth),
-                                pageSpacing = RecommendCardGap,
-                                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 10.dp),
-                                beyondViewportPageCount = 1,
-                                key = { recommendPages.keyAt(it) },
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().wrapContentHeight(),
-                            ) { index ->
-                                val song = recommendPages.songAt(index) ?: return@HorizontalPager
-                                val coverUrl = recommendCovers[song.id]
-                                val depthOrder by remember(recommendPagerState, index) {
-                                    derivedStateOf {
-                                        -abs((recommendPagerState.currentPage - index) +
-                                            recommendPagerState.currentPageOffsetFraction).roundToInt().toFloat()
+                                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                    val naturalCardWidth = minOf(380.dp, maxWidth * 0.84f)
+                                    val naturalCoverSize = (naturalCardWidth - 28.dp).coerceAtLeast(1.dp)
+                                    val textHeight = with(density) {
+                                        (16.sp.toPx() + 26.sp.toPx() * 2f + 16.sp.toPx()).toDp()
                                     }
-                                }
-                                fun performCardAction(action: () -> Unit) {
-                                    if (recommendPagerState.isScrollInProgress) return
-                                    val offset = (recommendPagerState.currentPage - index) +
-                                        recommendPagerState.currentPageOffsetFraction
-                                    if (abs(offset) * RecommendCardAngle >= 90f) return
-                                    if (recommendPagerState.settledPage == index) {
-                                        action()
+                                    val compact = recommendMaxHeight < naturalCoverSize + textHeight + 108.dp
+                                    // Preserve square artwork. If a short window needs a smaller
+                                    // card, reduce both dimensions together instead of cropping its height.
+                                    val cardChrome = 28.dp + textHeight + 44.dp +
+                                        (if (compact) 24.dp else 36.dp)
+                                    val cardWidth = minOf(naturalCardWidth,
+                                        (recommendMaxHeight - cardChrome + 28.dp).coerceAtLeast(minOf(220.dp, naturalCardWidth)),
+                                    )
+                                    val sidePadding = (maxWidth - cardWidth) / 2
+                                    if (section == RecommendSectionState.Loading) {
+                                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                            RecommendCardSkeleton(compact, active,
+                                                Modifier.width(cardWidth))
+                                        }
                                     } else {
-                                        refreshScope.launch { recommendPagerState.animateScrollToPage(index) }
+                                    HorizontalPager(
+                                        state = recommendPagerState,
+                                        pageSize = PageSize.Fixed(cardWidth),
+                                        pageSpacing = RecommendCardGap,
+                                        contentPadding = PaddingValues(horizontal = sidePadding, vertical = 10.dp),
+                                        beyondViewportPageCount = 1,
+                                        key = { recommendPages.keyAt(it) },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().wrapContentHeight(),
+                                    ) { index ->
+                                        val song = recommendPages.songAt(index) ?: return@HorizontalPager
+                                        val coverUrl = recommendCovers[song.trackKey]
+                                        val depthOrder by remember(recommendPagerState, index) {
+                                            derivedStateOf {
+                                                -abs((recommendPagerState.currentPage - index) +
+                                                    recommendPagerState.currentPageOffsetFraction).roundToInt().toFloat()
+                                            }
+                                        }
+                                        fun performCardAction(action: () -> Unit) {
+                                            if (recommendPagerState.isScrollInProgress) return
+                                            val offset = (recommendPagerState.currentPage - index) +
+                                                recommendPagerState.currentPageOffsetFraction
+                                            if (abs(offset) * RecommendCardAngle >= 90f) return
+                                            if (recommendPagerState.settledPage == index) {
+                                                action()
+                                            } else {
+                                                refreshScope.launch { recommendPagerState.animateScrollToPage(index) }
+                                            }
+                                        }
+                                        RecommendCard(
+                                            song = song,
+                                            coverUrl = coverUrl,
+                                            background = coverUrl?.let { recommendColors[it] } ?: recommendFallback,
+                                            active = active,
+                                            motionEnabled = recommendationMotion,
+                                            pageOffset = {
+                                                (recommendPagerState.currentPage - index) +
+                                                    recommendPagerState.currentPageOffsetFraction
+                                            },
+                                            compact = compact,
+                                            onMore = { performCardAction { onMore(song) } },
+                                            onPlay = { performCardAction {
+                                                val pages = recommendPages
+                                                if (pages.songAt(index) != null) onPlaySongs(pages.songs, index)
+                                            } },
+                                            modifier = Modifier.zIndex(depthOrder),
+                                            onClick = { performCardAction {
+                                                onOpenAlbum(song)
+                                            } },
+                                        )
+                                    }
                                     }
                                 }
-                                RecommendCard(
-                                    song = song,
-                                    coverUrl = coverUrl,
-                                    background = coverUrl?.let { recommendColors[it] } ?: recommendFallback,
-                                    active = active,
-                                    motionEnabled = recommendationMotion,
-                                    pageOffset = {
-                                        (recommendPagerState.currentPage - index) +
-                                            recommendPagerState.currentPageOffsetFraction
-                                    },
-                                    compact = compact,
-                                    onMore = { performCardAction { onMore(song) } },
-                                    onPlay = { performCardAction {
-                                        val pages = recommendPages
-                                        if (pages.songAt(index) != null) onPlaySongs(pages.songs, index)
-                                    } },
-                                    modifier = Modifier.zIndex(depthOrder),
-                                    onClick = { performCardAction {
-                                        onOpenAlbum(song)
-                                    } },
-                                )
                             }
+                        }
+                        }
+                        }
+
+                        if (settings.radioModeEnabled) item(key = "radio", span = StaggeredGridItemSpan.FullLine) {
+                        Column(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(SectionSpacing))
+
+                        SectionHeading(
+                            text = "电台模式",
+                            startPadding = titlePad,
+                            endPadding = titlePad,
+                        )
+
+                        RadioModeCard(
+                            onOpen = onOpenRadio,
+                            startPadding = cardPad,
+                            endPadding = cardPad,
+                        )
+                        }
+                        }
+
+                    } else {
+                        item(key = "${module.key}-heading", span = StaggeredGridItemSpan.FullLine) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Spacer(Modifier.height(10.dp))
+                                SectionArrowHeading(module.title,
+                                    onClick = if (module == HomeModule.PLAYLISTS) onOpenRecommendedPlaylists else onOpenRankings,
+                                    startPadding = titlePad, endPadding = cardPad)
+                            }
+                        }
+                        when (module) {
+                            HomeModule.RECOMMENDATIONS -> Unit
+                            HomeModule.PLAYLISTS -> recommendedPlaylistCards(
+                                recommendBoards, landscape, active, onOpenPlaylist,
+                            )
+                            HomeModule.RANKINGS -> staggeredItemsIndexed(rankingPreview, key = { _, item -> "ranking:${item.id}" }) { _, item ->
+                                Box(Modifier.animateItem().padding(start = cardPad, end = cardPad, bottom = cardPad)) {
+                                    RankingCard(item = item, active = active, onClick = { onOpenPlaylist(item) })
+                                }
                             }
                         }
                     }
                 }
-                }
-                }
-
-                if (settings.radioModeEnabled) item(key = "radio", span = StaggeredGridItemSpan.FullLine) {
-                Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.height(SectionSpacing))
-
-                SectionHeading(
-                    text = "电台模式",
-                    startPadding = titlePad,
-                    endPadding = titlePad,
-                )
-
-                RadioModeCard(
-                    onOpen = onOpenRadio,
-                    startPadding = cardPad,
-                    endPadding = cardPad,
-                )
-                }
-                }
-
-                if (recommendBoards.isNotEmpty()) {
-                    item(key = "boards-heading", span = StaggeredGridItemSpan.FullLine) {
-                    Column(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.height(10.dp))
-
-                    SectionHeading(
-                        text = "推荐歌单",
-                        startPadding = titlePad,
-                        endPadding = titlePad,
-                    )
-                    }
-                    }
-                    staggeredItemsIndexed(recommendBoards, key = { _, item -> item.id }) { index, item ->
-                        Box(Modifier.animateItem().padding(start = cardPad, end = cardPad, bottom = if (landscape) 12.dp else cardPad)) {
-                            PlaylistCard(
-                                item = item,
-                                active = active,
-                                titleSize = 14.sp,
-                                titleWeight = FontWeight.SemiBold,
-                                titleLines = 2,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(if (landscape) 1f else if (index == 0) 1f else 0.75f),
-                            ) { onOpenPlaylist(item) }
-                        }
-                    }
+                item(key = "customize", span = StaggeredGridItemSpan.FullLine) {
+                    TextButton("自定义", onClick = { showCustomize = true },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = cardPad, vertical = 12.dp))
                 }
 
             }
         }
         }
     }
+    HomeCustomizeSheet(showCustomize, settings.homeModuleOrder, settings.hiddenHomeModules,
+        onDismiss = { showCustomize = false }, onSave = { order, hidden ->
+            MusicLibrary.setHomeLayout(order, hidden)
+            showCustomize = false
+        })
 }
 
 private fun Modifier.cancelRefreshPush(fullHeightPx: Float): Modifier = layout { measurable, constraints ->
@@ -1168,7 +1175,7 @@ internal fun PlaylistResultRow(
 private fun RecommendCardSkeleton(compact: Boolean, active: Boolean, modifier: Modifier = Modifier) {
     val alpha = rememberSkeletonAlpha(active)
     val shape = rememberSquircleShape(28.dp)
-    val background = recommendCardFallback(MiuixTheme.colorScheme.primary)
+    val background = artworkCardFallback(MiuixTheme.colorScheme.primary)
     Card(
         modifier = modifier.border(1.dp, RecommendCardOutline, shape)
             .semantics { contentDescription = "正在加载推荐歌曲" },
@@ -1385,7 +1392,7 @@ private fun RecommendCard(
 }
 
 @Composable
-private fun PlaylistCard(
+internal fun PlaylistCard(
     item: StreamApi.TrendItem,
     modifier: Modifier = Modifier,
     active: Boolean = true,

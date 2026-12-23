@@ -1,7 +1,8 @@
 package moe.melody.music.ui.screens
 
 import kotlinx.coroutines.launch
-import moe.melody.music.ui.effects.rememberLoadingAlpha
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,8 +19,6 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import moe.melody.music.ui.components.LocalSystemBarsHidden
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,28 +42,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.platform.LocalConfiguration
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import moe.melody.music.ui.components.StableTopAppBarInset
 import moe.melody.music.ui.components.stableTopAppBarHorizontalInsets
 import moe.melody.music.ui.components.HyperSheet
-import moe.melody.music.ui.player.ShuffleIcon
 import moe.melody.music.ui.components.SheetCardAlpha
 import moe.melody.music.ui.components.LocalSheetContentBottomInset
 import androidx.compose.ui.unit.LayoutDirection
@@ -80,13 +71,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
@@ -94,6 +90,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -107,7 +104,6 @@ import moe.melody.music.music.CoverSize
 import moe.melody.music.music.HiddenLibrary
 import moe.melody.music.music.LocalLibrary
 import moe.melody.music.music.MusicLibrary
-import moe.melody.music.music.NetCover
 import moe.melody.music.music.PlaylistCoverStore
 import moe.melody.music.music.Song
 import moe.melody.music.music.SavedAlbum
@@ -120,8 +116,8 @@ import moe.melody.music.music.LocalIsWideScreen
 import moe.melody.music.music.LocalRailContentInset
 import moe.melody.music.music.LocalRailObstructionStart
 import moe.melody.music.music.fixedWallpaperRegion
-import moe.melody.music.music.SongText
 import moe.melody.music.music.StreamApi
+import moe.melody.music.music.runCatchingCancellable
 import moe.melody.music.ui.components.AlphabetSideBar
 import moe.melody.music.ui.components.AlphabetSideBarWidth
 import moe.melody.music.ui.components.GlassTopBarBandDefaults
@@ -129,6 +125,21 @@ import moe.melody.music.ui.components.GlassTopBarBandHost
 import moe.melody.music.ui.components.TopBarSlotGlassButton
 import moe.melody.music.ui.components.TopBarSlotSwap
 import moe.melody.music.ui.components.TopBarIcon
+import moe.melody.music.ui.components.LocalTopBarContentColor
+import moe.melody.music.ui.components.LocalArtworkTopBarContrast
+import moe.melody.music.ui.components.LocalFixedTopBarButtonAppearance
+import moe.melody.music.ui.components.ArtworkBackdropState
+import moe.melody.music.ui.components.ArtworkButtonAppearance
+import moe.melody.music.ui.components.rememberArtworkTopBarContrast
+import moe.melody.music.ui.components.rememberArtworkStatusBarStyle
+import moe.melody.music.ui.components.rememberArtworkNavigationButtonAppearance
+import moe.melody.music.ui.components.ArtworkTopBarSampleLayout
+import moe.melody.music.ui.components.TopBarIconDefaults
+import moe.melody.music.ui.components.rememberScrollingArtworkTopBarAppearance
+import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
+import moe.melody.music.ui.utils.StatusBarIconAppearance
+import moe.melody.music.ui.components.topBarContentColor
+import moe.melody.music.ui.theme.extractTopBarBackgroundColor
 import moe.melody.music.ui.components.toTopBarVector
 import moe.melody.music.ui.components.rememberGlassTopBarBandStrength
 import moe.melody.music.ui.components.ConfirmDialog
@@ -137,13 +148,11 @@ import moe.melody.music.ui.components.GlassMenuSection
 import moe.melody.music.ui.components.GlassMenuSectionsPopup
 import moe.melody.music.ui.effects.miuix.LocalActiveBackdrop
 import moe.melody.music.ui.effects.miuix.LocalAdvancedMaterialEnabled
-import moe.melody.music.ui.effects.miuix.LocalCardGlassStyle
 import moe.melody.music.ui.effects.miuix.rememberPopupBackdrop
 import moe.melody.music.ui.effects.miuix.cardGlass
 import moe.melody.music.ui.effects.miuix.cardGlassColors
 import moe.melody.music.ui.effects.miuix.rememberSquircleShape
 import moe.melody.music.ui.components.EmptyHint
-import moe.melody.music.ui.components.RefreshIndicator
 import moe.melody.music.ui.components.SelectionAction
 import moe.melody.music.ui.components.SelectionBarState
 import moe.melody.music.ui.components.SongPairRow
@@ -157,12 +166,12 @@ import moe.melody.music.ui.utils.AlphabetSections
 import moe.melody.music.ui.utils.LibrarySortKey
 import moe.melody.music.ui.utils.LibrarySortTarget
 import moe.melody.music.ui.utils.hasAlphabetSections
-import moe.melody.music.ui.utils.isAppDarkTheme
 import moe.melody.music.ui.utils.songColumns
 import moe.melody.music.ui.utils.sortedForLibraryIndexed
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.basic.TopAppBarDefaults
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.basic.PullToRefresh
@@ -172,17 +181,13 @@ import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AddCircle
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.Cutout
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.FileDownloads
 import top.yukonga.miuix.kmp.icon.symbol.FolderFill
-import top.yukonga.miuix.kmp.icon.symbol.Item
 import top.yukonga.miuix.kmp.icon.symbol.Music2
 import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.Forward
-import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Playlist
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
@@ -201,8 +206,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.core.animateTo
 import androidx.compose.ui.graphics.graphicsLayer
 import moe.melody.music.ui.player.BottomBarAreaHeight
-import moe.melody.music.ui.player.smoothstep
-import moe.melody.music.ui.effects.ContentFadeState
 import moe.melody.music.ui.effects.contentFade
 import moe.melody.music.ui.effects.rememberContentFade
 
@@ -262,6 +265,7 @@ internal fun DetailPage(
     pagerPageOverlay: (@Composable (Int) -> Unit)? = null,
 
     hideWallpaper: Boolean = false,
+    adaptTopBarToBackground: Boolean = false,
     activeBackdrop: LayerBackdrop? = null,
 
     listModifier: Modifier = Modifier,
@@ -287,6 +291,7 @@ internal fun DetailPage(
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
     val scrollBehavior = MiuixScrollBehavior()
     val density = LocalDensity.current
+    val navigationIdle = !LocalNavTransitionScope.current.isRunning
     val heroTitleState = remember(title) { MusicHeroTitleState() }
     val heroTitleFadeDistance = with(density) { 16.dp.toPx() }
 
@@ -294,6 +299,28 @@ internal fun DetailPage(
     val railObstructionStart = LocalRailObstructionStart.current()
     val fixedWallpaperBackdrop = LocalFixedWallpaperBackdrop.current
     val wallpaperState by WallpaperManager.state.collectAsState()
+    val wallpaperImage = if (!hideWallpaper && wallpaperState.showing) {
+        val rendered by WallpaperManager.render.collectAsState()
+        rendered?.image ?: WallpaperManager.shownImage
+    } else null
+    val backgroundArtwork = remember(wallpaperImage, wallpaperState.dim) { ArtworkBackdropState() }
+    SideEffect { backgroundArtwork.image = wallpaperImage }
+    val backgroundContrast = if (adaptTopBarToBackground && !hideWallpaper && wallpaperState.showing) {
+        rememberArtworkTopBarContrast(backgroundArtwork, imageDim = wallpaperState.dim, canConfirm = navigationIdle)
+    } else null
+    val surfaceAppearance = if (adaptTopBarToBackground && (hideWallpaper || !wallpaperState.showing)) {
+        ArtworkButtonAppearance(topBarContentColor(MiuixTheme.colorScheme.surface) == Color.White)
+    } else null
+    val backgroundStatusBarHeight = if (LocalSystemBarsHidden.current) 0f
+        else WindowInsets.statusBarsIgnoringVisibility.getTop(density).toFloat()
+    val backgroundStatusBarStyle = backgroundContrast?.let { rememberArtworkStatusBarStyle(it, backgroundStatusBarHeight) }
+    var wallpaperTopColor by remember(wallpaperImage) { mutableStateOf<Color?>(null) }
+    LaunchedEffect(wallpaperImage) {
+        val image = wallpaperImage ?: return@LaunchedEffect
+        wallpaperTopColor = withContext(Dispatchers.Default) {
+            runCatching { image.asAndroidBitmap().extractTopBarBackgroundColor() }.getOrNull()
+        }
+    }
 
     val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
     val cutoutStart = cutoutPadding.calculateStartPadding(LayoutDirection.Ltr)
@@ -411,29 +438,91 @@ internal fun DetailPage(
         }
     }
 
+    val bandStrength = rememberGlassTopBarBandStrength(
+        scrollBehavior = scrollBehavior,
+        expandable = !compactTitle && !isWideScreen,
+        isContentScrolled = pageScrolled,
+    )
+    val artworkContrast = if (bleedHeader && trackHeroTitle) {
+        rememberArtworkTopBarContrast(backdrop = heroTitleState.artwork, canConfirm = navigationIdle)
+    } else null
+    val statusBarHeight = if (LocalSystemBarsHidden.current) 0f else WindowInsets.statusBarsIgnoringVisibility.getTop(density).toFloat()
+    val layoutDirection = LocalLayoutDirection.current
+    val topBarInset = (if (LocalSystemBarsHidden.current) WindowInsets.captionBar
+        else WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.captionBar)).getTop(density).toFloat()
+    val horizontalInsets = (if (LocalSystemBarsHidden.current) WindowInsets.displayCutout
+        else WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)).asPaddingValues()
+    val navigationLeadingInset = LocalRailContentInset.current() +
+        horizontalInsets.calculateStartPadding(layoutDirection) + GlassTopAppBarDefaults.HorizontalPadding
+    val artworkScrollOffset: () -> Float = remember(listState) {
+        { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat()
+            else Float.POSITIVE_INFINITY }
+    }
+    val scrollingAppearance = artworkContrast?.let {
+        rememberScrollingArtworkTopBarAppearance(
+            contrast = it,
+            layout = ArtworkTopBarSampleLayout(
+                statusBarHeight = statusBarHeight,
+                topInset = topBarInset,
+                leadingInset = with(density) { navigationLeadingInset.toPx() },
+                buttonSize = with(density) { GlassTopAppBarDefaults.ButtonSize.toPx() },
+                rowHeight = with(density) { TopAppBarDefaults.CollapsedHeight.toPx() },
+                iconSize = with(density) { TopBarIconDefaults.Size.toPx() },
+                bandOverhang = with(density) { GlassTopBarBandDefaults.Overhang.toPx() },
+                rightToLeft = layoutDirection == LayoutDirection.Rtl,
+            ),
+            scrollOffset = artworkScrollOffset,
+            bandStrength = bandStrength,
+            advancedMaterial = advancedMaterial,
+        )
+    }
+    if (scrollingAppearance != null) StatusBarIconAppearance(scrollingAppearance.lightIcons)
+    else if (backgroundStatusBarStyle != null) StatusBarIconAppearance(backgroundStatusBarStyle.lightIcons)
+    else if (surfaceAppearance != null) StatusBarIconAppearance(surfaceAppearance.lightIcons)
+    val navigationAppearance = scrollingAppearance ?: backgroundContrast?.let {
+        rememberArtworkNavigationButtonAppearance(
+            contrast = it,
+            topInset = topBarInset,
+            leadingInset = with(density) { navigationLeadingInset.toPx() },
+            buttonSize = with(density) { GlassTopAppBarDefaults.ButtonSize.toPx() },
+            rowHeight = with(density) { TopAppBarDefaults.CollapsedHeight.toPx() },
+            rightToLeft = layoutDirection == LayoutDirection.Rtl,
+        )
+    } ?: surfaceAppearance
+
+    val wallpaperBackground = wallpaperTopColor?.let { lerp(it, Color.Black, wallpaperState.dim) }
+    val navigationTint = if (adaptTopBarToBackground) {
+        surfaceAppearance?.iconColor ?: backgroundStatusBarStyle?.let { ArtworkButtonAppearance(it.lightIcons).iconColor }
+            ?: MiuixTheme.colorScheme.onSurface
+    } else if (!hideWallpaper && wallpaperState.showing && wallpaperBackground != null) {
+        topBarContentColor(wallpaperBackground)
+    } else MiuixTheme.colorScheme.onSurface
     val navIcon: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalTopBarContentColor provides (navigationAppearance?.iconColor
+            ?: if (adaptTopBarToBackground) navigationTint else null)) {
         TopBarSlotSwap(
             selecting = multiSelect,
             align = Alignment.CenterStart,
             normal = {
-                TopBarSlotGlassButton(onClick = onBack) {
+                TopBarSlotGlassButton(onClick = onBack, appearanceOverride = navigationAppearance) {
                     TopBarIcon(
                         symbol = MiuixIcons.Symbol.ChevronBackward,
                         contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onSurface,
+                        tint = navigationAppearance?.iconColor ?: MiuixTheme.colorScheme.onSurface,
                     )
                 }
             },
             selectingContent = {
-                TopBarSlotGlassButton(onClick = { (onExitMultiSelect ?: onBack)() }) {
+                TopBarSlotGlassButton(onClick = { (onExitMultiSelect ?: onBack)() }, appearanceOverride = navigationAppearance) {
                     TopBarIcon(
                         symbol = MiuixIcons.Symbol.Close1,
                         contentDescription = "退出多选",
-                        tint = MiuixTheme.colorScheme.onSurface,
+                        tint = navigationAppearance?.iconColor ?: MiuixTheme.colorScheme.onSurface,
                     )
                 }
             },
         )
+        }
     }
     val barActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         if (endAction != null || endActionSelecting != null) {
@@ -468,7 +557,22 @@ internal fun DetailPage(
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+            if (artworkContrast != null) {
+                heroTitleState.artwork.pageCoordinates = coordinates
+                val origin = coordinates.localToWindow(Offset.Zero)
+                val end = coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
+                heroTitleState.artwork.pageBounds = Rect(origin, end)
+            }
+            if (backgroundContrast != null) {
+                backgroundArtwork.pageCoordinates = coordinates
+                backgroundArtwork.coverCoordinates = coordinates
+                val origin = coordinates.localToWindow(Offset.Zero)
+                val end = coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
+                backgroundArtwork.pageBounds = Rect(origin, end)
+                backgroundArtwork.coverBounds = Rect(origin, end)
+            }
+        },
         contentWindowInsets = if (LocalSystemBarsHidden.current) WindowInsets.displayCutout
             else WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout),
         containerColor = if (
@@ -479,14 +583,13 @@ internal fun DetailPage(
             MiuixTheme.colorScheme.surface
         },
         topBar = {
+            CompositionLocalProvider(LocalTopBarContentColor provides (scrollingAppearance?.iconColor ?: navigationTint),
+                LocalArtworkTopBarContrast provides if (artworkContrast == null) backgroundContrast else null,
+                LocalFixedTopBarButtonAppearance provides (scrollingAppearance ?: surfaceAppearance)) {
+            Box {
             val tabCollapsed = if (glassTabBar) tabRowCollapse.value else 0f
             val tabTopPadding = 12.dp * (1f - tabCollapsed) + 6.dp * tabCollapsed
             val tabBottomPadding = 24.dp * (1f - tabCollapsed) + 12.dp * tabCollapsed
-            val bandStrength = rememberGlassTopBarBandStrength(
-                scrollBehavior = scrollBehavior,
-                expandable = !compactTitle && !isWideScreen,
-                isContentScrolled = pageScrolled,
-            )
             GlassTopBarBandHost(
                 backdrop = backdrop,
                 advanced = advancedMaterial,
@@ -565,6 +668,8 @@ internal fun DetailPage(
                 )
                 }
                 }
+            }
+            }
             }
             }
             }
@@ -879,6 +984,7 @@ fun PlaylistDetailScreen(
             onBack = onBack,
             backdrop = backdrop,
             compactTitle = true,
+            overscrollEnabled = false,
             bleedHeader = true,
             hideWallpaper = true,
             activeBackdrop = detailBackdrop,
@@ -1471,6 +1577,7 @@ fun FavoritesScreen(
             onBack = onBack,
             backdrop = backdrop,
             compactTitle = true,
+            overscrollEnabled = false,
             autoHideTitle = true,
             autoHideTitleInWideScreen = true,
             bleedHeader = true,
@@ -1697,8 +1804,8 @@ fun AlbumScreen(
     LaunchedEffect(albumId, albumMid, effectivePluginId, albumName, artistName, librarySongs, sourceAlbum) {
         if (fileCollection) {
             songs = sourceAlbum?.songs ?: librarySongs
-            cover = songs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }?.ifBlank { null }
-                ?: initialCover.ifBlank { null }
+            cover = sourceAlbum?.cover?.ifBlank { null } ?: initialCover.ifBlank { null }
+                ?: songs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }?.ifBlank { null }
             loading = false
             return@LaunchedEffect
         }
@@ -1707,12 +1814,13 @@ fun AlbumScreen(
             return@LaunchedEffect
         }
         if (librarySongs.isNotEmpty()) {
-            cover = librarySongs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }?.ifBlank { null }
+            cover = initialCover.ifBlank { null }
+                ?: librarySongs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }?.ifBlank { null }
             loading = false
             return@LaunchedEffect
         }
         loading = true
-        val info = runCatching { StreamApi.albumInfo(albumId, effectivePluginId, albumMid, albumName, artistName) }.getOrNull()
+        val info = runCatchingCancellable { StreamApi.albumInfo(albumId, effectivePluginId, albumMid, albumName, artistName) }.getOrNull()
         if (info != null) {
             songs = info.songs
             albumTitle = info.name.ifBlank { albumName }
@@ -1759,9 +1867,11 @@ fun AlbumScreen(
                     summary = if (loading) "正在加载" else "${songs.size} 首歌曲" + if (publishDate.isNotBlank()) " · $publishDate" else "",
                     onPlay = { if (songs.isNotEmpty()) onPlay(songs, 0) },
                     onShuffle = { if (songs.isNotEmpty()) onShuffle(songs) },
-                    actionIcon = (if (isSaved) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Add).toImageVector(),
+                    actionIcon = if (isSaved) ImageVector.vectorResource(moe.melody.music.R.drawable.ic_collection_check)
+                        else MiuixIcons.Symbol.Add.toImageVector(),
                     actionDescription = if (isSaved) "取消收藏专辑" else "收藏专辑",
                     onAction = { MusicLibrary.toggleSavedAlbum(album) }, selected = isSaved,
+                    selectedActionColor = colors.primary,
                     actionEnabled = isSaved || (!loading && albumTitle.isNotBlank()), description = description,
                     onInfo = { showAlbumInfo = true },
                     loading = loading,
@@ -1775,13 +1885,13 @@ fun AlbumScreen(
                 Column {
                     androidx.compose.animation.Crossfade(targetState = pendingTracks,
                         animationSpec = tween(280), label = "albumTrackRow") { pending ->
-                    if (pending) MusicTrackRowSkeleton(columns, groupIndex)
+                    if (pending) MusicTrackRowSkeleton(columns, groupIndex, titleOnly = true)
                     else SongPairRow(pair = groups.getOrNull(groupIndex).orEmpty(),
                         startIndex = groupIndex * columns, columns = columns) { index, song ->
                         TrackRow(song = song, onClick = { onPlay(songs, index) }, onMore = { onMore(song) },
-                            highlightCurrentSong = true, showAlbum = false, forceSourceTag = true,
-                            coverCorner = 8.dp,
-                            contentPadding = musicDetailTrackPadding(columns))
+                            highlightCurrentSong = true, showCover = false, trackNumber = index + 1,
+                            showSubtitle = false, showTrackDuration = false,
+                            contentPadding = musicAlbumTrackPadding(columns))
                     }
                     }
                     top.yukonga.miuix.kmp.basic.HorizontalDivider(modifier = Modifier.padding(horizontal = MusicDetailContentInset))
@@ -1887,7 +1997,7 @@ internal suspend fun addOnlinePlaylistToLibrary(
     fallbackName: String,
     fallbackCover: String = "",
 ): Boolean {
-    val info = runCatching { StreamApi.playlistTracks(playlistId) }
+    val info = runCatchingCancellable { StreamApi.playlistTracks(playlistId) }
         .getOrDefault(StreamApi.OnlinePlaylistInfo("", "", emptyList()))
     return saveOnlinePlaylistToLibrary(
         name = info.name.ifBlank { fallbackName },
@@ -1923,7 +2033,7 @@ fun OnlinePlaylistScreen(
 
     LaunchedEffect(playlistId) {
         loading = true
-        val info = runCatching { StreamApi.playlistTracks(playlistId) }
+        val info = runCatchingCancellable { StreamApi.playlistTracks(playlistId) }
             .getOrDefault(StreamApi.OnlinePlaylistInfo("", "", emptyList()))
         if (info.name.isNotBlank()) name = info.name
         if (info.cover.isNotBlank()) cover = info.cover
@@ -1960,6 +2070,7 @@ fun OnlinePlaylistScreen(
             onBack = onBack,
             backdrop = backdrop,
             compactTitle = true,
+            overscrollEnabled = false,
             bleedHeader = true,
             hideWallpaper = true,
             activeBackdrop = detailBackdrop,

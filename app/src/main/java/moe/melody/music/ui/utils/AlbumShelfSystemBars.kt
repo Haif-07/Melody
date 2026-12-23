@@ -1,11 +1,10 @@
 package moe.melody.music.ui.utils
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -16,7 +15,7 @@ import androidx.lifecycle.LifecycleOwner
 
 @Composable
 internal fun AlbumShelfSystemBarsEffect(active: Boolean) {
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     val window = activity?.window
     val controller = remember(window) {
         window?.let { WindowCompat.getInsetsController(it, it.decorView) }

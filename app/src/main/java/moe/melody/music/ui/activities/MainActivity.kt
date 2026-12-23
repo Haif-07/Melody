@@ -37,6 +37,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -81,7 +82,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
-import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -90,7 +90,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import moe.melody.music.ui.utils.AnimationBooster
 import androidx.compose.ui.Alignment
@@ -232,7 +231,7 @@ import moe.melody.music.ui.screens.LibraryOverviewScreen
 import moe.melody.music.ui.screens.RecentSongsScreen
 import moe.melody.music.ui.screens.FollowedArtistsScreen
 import moe.melody.music.ui.screens.ExploreScreen
-import moe.melody.music.ui.screens.RankingScreen
+import moe.melody.music.ui.screens.OnlinePlaylistBrowseScreen
 import moe.melody.music.ui.screens.FavoritesScreen
 import moe.melody.music.ui.screens.HiddenSongsScreen
 import moe.melody.music.ui.screens.HiddenFoldersScreen
@@ -253,7 +252,6 @@ import moe.melody.music.ui.screens.PlayerSettingsScreen
 import moe.melody.music.ui.screens.SourceSettingsScreen
 import moe.melody.music.ui.screens.DownloadSettingsScreen
 import moe.melody.music.ui.screens.PlaybackSettingsScreen
-import moe.melody.music.ui.glass.localGlassTopAppBarContext
 import moe.melody.music.ui.screens.SettingsScreen
 import moe.melody.music.ui.screens.ProfileScreen
 import moe.melody.music.ui.screens.AlbumShelfScreen
@@ -267,10 +265,15 @@ import moe.melody.music.ui.utils.BottomFloatingWidthFraction
 import moe.melody.music.ui.utils.forDisplayMode
 import moe.melody.music.ui.utils.sortKeys
 import moe.melody.music.ui.utils.labelFor
-import moe.melody.music.ui.utils.LibrarySortKey
 import moe.melody.music.ui.utils.LibrarySortTarget
 import moe.melody.music.ui.utils.applyThemeAwareSystemBars
-import moe.melody.music.ui.utils.globalTabRowWidth
+import moe.melody.music.ui.utils.LocalStatusBarAppearance
+import moe.melody.music.ui.utils.LocalStatusBarOwner
+import moe.melody.music.ui.utils.PlayerStatusBarOwner
+import moe.melody.music.ui.utils.StatusBarAppearanceState
+import moe.melody.music.ui.utils.StatusBarAppearanceEffect
+import moe.melody.music.ui.utils.rememberSetting
+import androidx.compose.ui.unit.IntOffset
 import moe.melody.music.ui.utils.isTabRowWidthLimited
 import moe.melody.music.ui.utils.isLargeScreen
 import moe.melody.music.ui.utils.rememberWindowSizeDp
@@ -304,7 +307,6 @@ import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
@@ -321,7 +323,7 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 import moe.melody.music.ui.components.SheetCard
 import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 
-private val TAB_TITLES = listOf("首页", "榜单", "曲库", "个人")
+private val TAB_TITLES = listOf("首页", "曲库", "记录", "设置")
 
 private const val PlayerPageShrink = 0.15f
 private const val PlayerPageMaxBlurPx = 36f
@@ -333,6 +335,7 @@ private sealed interface MusicRoute : NavKey {
         val id: String = "",
         val pluginId: String = "",
         val librarySongs: List<Song>? = null,
+        val initialAvatar: String = "",
         override val navId: Long = 0L,
     ) : MusicRoute
     data class Album(
@@ -368,8 +371,10 @@ private sealed interface MusicRoute : NavKey {
     ) : MusicRoute
     data class Playlists(override val navId: Long = 0L) : MusicRoute
     data class LibraryContent(val selectedTab: Int, override val navId: Long = 0L) : MusicRoute
+    data class RecommendedPlaylists(override val navId: Long = 0L) : MusicRoute
+    data class Rankings(override val navId: Long = 0L) : MusicRoute
     data class SettingsHome(override val navId: Long = 0L) : MusicRoute
-    data class AlbumShelf(override val navId: Long = 0L) : MusicRoute
+    data class AlbumShelf(val initialAlbumKey: String? = null, override val navId: Long = 0L) : MusicRoute
     data class OnlinePlaylist(
         val playlistId: String,
         val playlistName: String,
@@ -544,7 +549,7 @@ fun MelodyApp() {
         }
     }
 
-    val selectedTab = remember { mutableIntStateOf(MusicLibrary.defaultHomeTab.value.coerceIn(0, 2)) }
+    val selectedTab = remember { mutableIntStateOf(MusicLibrary.defaultHomeTab.value.coerceIn(0, 3)) }
 
     val windowSize = rememberWindowSizeDp()
     val wideScreen = isLargeScreen(windowSize)
@@ -582,8 +587,9 @@ fun MelodyApp() {
     val cutoutEnd = cutoutPadding.calculateEndPadding(LayoutDirection.Ltr)
     val navCornerRadius = rememberNavSystemCornerRadius()
 
+    val initialHomeTab = remember { MusicLibrary.defaultHomeTab.value.coerceIn(0, 3) }
     val pagerState = rememberPagerState(
-        initialPage = MusicLibrary.defaultHomeTab.value.coerceIn(0, 2),
+        initialPage = initialHomeTab,
         pageCount = { 4 },
     )
     val pagerFlingBehavior = PagerDefaults.flingBehavior(
@@ -652,6 +658,21 @@ fun MelodyApp() {
     val containerPreviewCovers = remember { mutableMapOf<NavKey, String>() }
 
     val route = navBackStack.lastOrNull() as? MusicRoute
+    val statusBarAppearance = remember { StatusBarAppearanceState() }
+    val activeStatusBarOwner by remember(navBackStack, playerState, searchOverlayProgress) {
+        derivedStateOf {
+            when {
+                playerState.sheet.progress >= 0.5f -> PlayerStatusBarOwner
+                searchOverlayProgress.value >= 0.5f -> null
+                else -> navBackStack.lastOrNull()
+            }
+        }
+    }
+    StatusBarAppearanceEffect(
+        state = statusBarAppearance,
+        activeOwner = activeStatusBarOwner,
+        fallbackLightIcons = moe.melody.music.ui.utils.isAppDarkTheme(),
+    )
     val albumShelfOpen = route is MusicRoute.AlbumShelf
     var albumShelfExpandedKey by remember { mutableStateOf<String?>(null) }
     val albumShelfDetailOpen = albumShelfOpen && albumShelfExpandedKey != null
@@ -700,6 +721,8 @@ fun MelodyApp() {
             is MusicRoute.FolderSongs -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.Playlists -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.LibraryContent -> target.copy(navId = routeSeq.incrementAndGet())
+            is MusicRoute.RecommendedPlaylists -> target.copy(navId = routeSeq.incrementAndGet())
+            is MusicRoute.Rankings -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.SettingsHome -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.AlbumShelf -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.OnlinePlaylist -> target.copy(navId = routeSeq.incrementAndGet())
@@ -730,6 +753,7 @@ fun MelodyApp() {
         is MusicRoute.PlaylistDetail -> MusicContainerDestination.Playlist(playlistId)
         is MusicRoute.OnlinePlaylist -> MusicContainerDestination.OnlinePlaylist(playlistId, playlistName)
         is MusicRoute.Favorites -> MusicContainerDestination.Favorites
+        is MusicRoute.Artist -> MusicContainerDestination.Artist(name, id, pluginId, librarySongs, initialAvatar)
         else -> null
     }
 
@@ -749,6 +773,8 @@ fun MelodyApp() {
                         destination.id, destination.name, initialCover = destination.cover,
                     )
                     MusicContainerDestination.Favorites -> MusicRoute.Favorites()
+                    is MusicContainerDestination.Artist -> MusicRoute.Artist(destination.name, destination.id,
+                        destination.pluginId, destination.librarySongs, destination.avatar)
                 })
             }
             if (!previewCover.isNullOrBlank()) containerPreviewCovers[prepared] = previewCover
@@ -829,8 +855,8 @@ fun MelodyApp() {
         if (!dockTracking) return@LaunchedEffect
         val behavior = when (selectedTab.intValue) {
             0 -> exploreScrollBehavior
-            1 -> trendScrollBehavior
-            2 -> libraryScrollBehavior
+            1 -> libraryScrollBehavior
+            2 -> trendScrollBehavior
             else -> settingsScrollBehavior
         }
         var lastOffset = behavior.state.contentOffset
@@ -1326,6 +1352,7 @@ fun MelodyApp() {
     val cardGlassStyle = rememberCardGlassStyleState()
 
     CompositionLocalProvider(
+        LocalStatusBarAppearance provides statusBarAppearance,
         LocalAdvancedMaterialEnabled provides advancedMaterial,
         LocalActiveBackdrop provides wallpaperBackdrop,
         LocalCardGlassStyle provides cardGlassStyle,
@@ -1346,8 +1373,10 @@ fun MelodyApp() {
     fun NavPage(content: @Composable (LayerBackdrop) -> Unit) {
         val pageSurface = MiuixTheme.colorScheme.surface
         val pageLayer = rememberLayerBackdrop(backgroundColor = pageSurface)
-        val previewCover = containerPreviewCovers[LocalNavTransitionScope.current.entryKey]
-        CompositionLocalProvider(LocalMusicContainerPreviewCover provides previewCover) { content(pageLayer) }
+        val entryKey = LocalNavTransitionScope.current.entryKey
+        val previewCover = containerPreviewCovers[entryKey]
+        CompositionLocalProvider(LocalMusicContainerPreviewCover provides previewCover,
+            LocalStatusBarOwner provides entryKey) { content(pageLayer) }
     }
 
     Scaffold(
@@ -1418,10 +1447,10 @@ fun MelodyApp() {
             },
             transition = NavTransitions.MiuixDefault,
             effects = NavDisplayEffects(
-                enableCornerClip = true,
+                enableCornerClip = !albumShelfOpen,
 
                 cornerClipRadius = if (wideScreen) 0.dp else navCornerRadius,
-                dimAmount = 0.5f,
+                dimAmount = if (albumShelfOpen) 0f else 0.5f,
                 // The shell already paints the wallpaper/background. Leaving the
                 // host fill unspecified lets expansion use its artwork surface
                 // instead of placing a white veil behind the returning card.
@@ -1481,19 +1510,7 @@ fun MelodyApp() {
                     }
                 }
             },
-            normal = {
-                when (pageTab) {
-                    0 -> Unit
-
-                    1 -> Unit
-
-                    2 -> Unit
-
-                    3 -> TopBarSlotGlassButton(onClick = { navigateFromPlayer(MusicRoute.SettingsHome()) }) {
-                        TopBarIcon(MiuixIcons.Symbol.Settings, "设置", tint = MiuixTheme.colorScheme.onSurface)
-                    }
-                }
-            },
+            normal = {},
         )
     }
 
@@ -1523,8 +1540,8 @@ fun MelodyApp() {
         }
         val pageScrollBehavior = when (tab) {
             0 -> exploreScrollBehavior
-            1 -> trendScrollBehavior
-            2 -> libraryScrollBehavior
+            1 -> libraryScrollBehavior
+            2 -> trendScrollBehavior
             else -> settingsScrollBehavior
         }
 
@@ -1568,7 +1585,6 @@ fun MelodyApp() {
             advanced = advancedMaterial,
             strength = bandStrength,
             bottomContentHeight = when (tab) {
-                1 -> GlassTabRowDefaults.Height + trendTabTopPadding + trendTabBottomPadding
                 3 -> 12.dp
                 else -> 0.dp
             },
@@ -1721,6 +1737,8 @@ fun MelodyApp() {
                                             )
                                         )
                                     },
+                                    onOpenRecommendedPlaylists = { navigateFromPlayer(MusicRoute.RecommendedPlaylists()) },
+                                    onOpenRankings = { navigateFromPlayer(MusicRoute.Rankings()) },
                                     onOpenRadio = {
                                         ListenMoeController.enter()
                                         playerState.expand()
@@ -1747,24 +1765,7 @@ fun MelodyApp() {
                                 )
                             }
 
-                            1 -> RankingScreen(
-                                onOpenBoard = { item ->
-                                    navigateFromPlayer(
-                                        MusicRoute.OnlinePlaylist(
-                                            playlistId = item.id,
-                                            playlistName = item.name,
-                                        )
-                                    )
-                                },
-                                topInset = pagePadding.calculateTopPadding(),
-                                bottomInset = pagePadding.calculateBottomPadding(),
-                                active = selectedTab.intValue == 1 && !overlayVisible && !playerState.isExpanded,
-                                scrollBehavior = trendScrollBehavior,
-                                contentStartInset = contentStartInset,
-                                contentEndInset = cutoutEnd,
-                            )
-
-                            2 -> LibraryOverviewScreen(
+                            1 -> LibraryOverviewScreen(
                                 modifier = Modifier
                                     .fillMaxSize(),
                                 onOpenFavorites = { navigateFromPlayer(MusicRoute.Favorites()) },
@@ -1775,7 +1776,9 @@ fun MelodyApp() {
                                 onOpenPlaylist = { playlist ->
                                     navigateFromPlayer(MusicRoute.PlaylistDetail(playlistId = playlist.id))
                                 },
-                                onOpenAlbumShelf = { navigateFromPlayer(MusicRoute.AlbumShelf()) },
+                                onOpenAlbumShelf = { albumKey ->
+                                    navigateFromPlayer(MusicRoute.AlbumShelf(initialAlbumKey = albumKey))
+                                },
                                 onOpenAlbum = { album ->
                                     navigateFromPlayer(MusicRoute.Album(name = album.name, artist = album.artist,
                                         albumId = album.albumId, albumMid = album.albumMid, pluginId = album.pluginId,
@@ -1807,22 +1810,73 @@ fun MelodyApp() {
                                     openMore(song, { s -> downloadDeleteConfirm = listOf(s) }, "删除歌曲")
                                 },
                                 onRequestLocalPermission = { requestLibraryPermission() },
-                                active = selectedTab.intValue == 2 && !overlayVisible && !playerState.isExpanded,
+                                active = selectedTab.intValue == 1 && !overlayVisible && !playerState.isExpanded,
+                                inView = selectedTab.intValue == 1,
                                 topInset = pagePadding.calculateTopPadding(),
                                 scrollBehavior = libraryScrollBehavior,
                                 contentStartInset = contentStartInset,
                                 contentEndInset = cutoutEnd,
                             )
 
-                            3 -> ProfileScreen(
+                            2 -> ProfileScreen(
                                 topInset = pagePadding.calculateTopPadding(),
                                 bottomInset = pagePadding.calculateBottomPadding() + 12.dp,
-                                scrollBehavior = settingsScrollBehavior,
+                                scrollBehavior = trendScrollBehavior,
                                 contentStartInset = contentStartInset,
                                 contentEndInset = cutoutEnd,
-                                active = selectedTab.intValue == 3 && !overlayVisible && !playerState.isExpanded,
-                                onOpenFavorites = { navigateFromPlayer(MusicRoute.Favorites()) },
-                                onOpenAlbums = { navigateFromPlayer(MusicRoute.AlbumShelf()) },
+                                active = selectedTab.intValue == 2 && !overlayVisible && !playerState.isExpanded,
+                                onPlaySong = { song -> playList(listOf(song), 0, hapticFeedback = false) },
+                                onOpenAlbum = { song ->
+                                    if (song.isLocal && !song.isCloud) {
+                                        val visible = HiddenLibrary.visibleSongs(LocalLibrary.songs.value,
+                                            HiddenLibrary.songIds.value, HiddenLibrary.folders.value)
+                                        openLibraryAlbum(LibraryCollections.albumFor(song, visible))
+                                    } else {
+                                        val entry = StreamApi.entrySong(song)
+                                        openMatchedAlbum(entry.albumText, entry.artists.firstOrNull().orEmpty(),
+                                            entry.albumId, StreamApi.entryPluginId(song), entry.albumMid)
+                                    }
+                                },
+                                onOpenArtist = { name, song ->
+                                    val local = song?.let { it.isLocal && !it.isCloud } == true
+                                    if (local) {
+                                        val visible = HiddenLibrary.visibleSongs(LocalLibrary.songs.value,
+                                            HiddenLibrary.songIds.value, HiddenLibrary.folders.value)
+                                        pushRoute(MusicRoute.Artist(name, librarySongs = visible.filter {
+                                            it.artists.any { artist -> artist.equals(name, ignoreCase = true) }
+                                        }))
+                                    } else {
+                                        val entry = song?.let(StreamApi::entrySong)
+                                        val index = entry?.artists?.indexOf(name) ?: -1
+                                        val saved = MusicLibrary.followedArtists.value.firstOrNull {
+                                            it.name.equals(name, ignoreCase = true)
+                                        }
+                                        openMatchedArtist(name, saved?.id?.ifBlank { null }
+                                            ?: entry?.artistIds?.getOrNull(index).orEmpty(),
+                                            saved?.pluginId?.ifBlank { null }
+                                                ?: song?.let(StreamApi::entryPluginId).orEmpty())
+                                    }
+                                },
+                            )
+
+                            3 -> SettingsScreen(
+                                topInset = pagePadding.calculateTopPadding(),
+                                bottomInset = pagePadding.calculateBottomPadding(),
+                                contentStartInset = contentStartInset, contentEndInset = cutoutEnd,
+                                scrollBehavior = settingsScrollBehavior,
+                                onOpenWallpaper = { navigateFromPlayer(MusicRoute.Wallpaper()) },
+                                onOpenPlayerSettings = { navigateFromPlayer(MusicRoute.PlayerSettings()) },
+                                onOpenPlayInterfaceSettings = { navigateFromPlayer(MusicRoute.PlayInterfaceSettings()) },
+                                onOpenLyricsSettings = { navigateFromPlayer(MusicRoute.LyricsSettings()) },
+                                onOpenPlaybackSettings = { navigateFromPlayer(MusicRoute.PlaybackSettings()) },
+                                onOpenSourceSettings = { navigateFromPlayer(MusicRoute.SourceSettings()) },
+                                onOpenDownloadSettings = { navigateFromPlayer(MusicRoute.DownloadSettings()) },
+                                onOpenDataSettings = { navigateFromPlayer(MusicRoute.DataSettings()) },
+                                onOpenLabSettings = { navigateFromPlayer(MusicRoute.LabSettings()) },
+                                onOpenScanMusic = { navigateFromPlayer(MusicRoute.ScanMusic()) },
+                                onOpenCloudServerSettings = { navigateFromPlayer(MusicRoute.CloudServerSettings()) },
+                                onOpenAbout = { navigateFromPlayer(MusicRoute.AboutApp()) },
+                                onOpenCheckUpdate = { navigateFromPlayer(MusicRoute.CheckUpdate()) },
                             )
 
                             else -> Unit
@@ -1834,7 +1888,8 @@ fun MelodyApp() {
                     }
                 }
             }
-            entry<MusicRoute.AlbumShelf> {
+            // Screen rotation supplies the transition into and out of the shelf.
+            entry<MusicRoute.AlbumShelf>(transition = NavTransitions.None) { current ->
                 NavPage { pageBackdrop ->
                     CompositionLocalProvider(
                         LocalRailContentInset provides { 0.dp },
@@ -1842,8 +1897,31 @@ fun MelodyApp() {
                     ) {
                     AlbumShelfScreen(expandedKey = albumShelfExpandedKey,
                         onExpandedChange = { albumShelfExpandedKey = it },
+                        initialAlbumKey = current.initialAlbumKey,
                         onPlay = { list, index -> playList(list, index, preferFirstSource = true) })
                     }
+                }
+            }
+            entry<MusicRoute.RecommendedPlaylists> {
+                NavPage { pageBackdrop ->
+                    OnlinePlaylistBrowseScreen(
+                        rankings = false,
+                        onBack = { popRoute() },
+                        backdrop = pageBackdrop,
+                        onOpen = { item -> navigateFromPlayer(MusicRoute.OnlinePlaylist(
+                            playlistId = item.id, playlistName = item.name, initialCover = item.cover)) },
+                    )
+                }
+            }
+            entry<MusicRoute.Rankings> {
+                NavPage { pageBackdrop ->
+                    OnlinePlaylistBrowseScreen(
+                        rankings = true,
+                        onBack = { popRoute() },
+                        backdrop = pageBackdrop,
+                        onOpen = { item -> navigateFromPlayer(MusicRoute.OnlinePlaylist(
+                            playlistId = item.id, playlistName = item.name, initialCover = item.cover)) },
+                    )
                 }
             }
             entry<MusicRoute.LibraryContent> { current ->
@@ -2029,13 +2107,14 @@ fun MelodyApp() {
                 )
                 }
             }
-            entry<MusicRoute.Artist> { current ->
+            entry<MusicRoute.Artist>(transition = MusicContainerExpansion) { current ->
                 NavPage { pageBackdrop ->
                     ArtistScreen(
                         artistName = current.name,
                         artistId = current.id,
                         pluginId = current.pluginId,
                         librarySongs = current.librarySongs,
+                        initialAvatar = current.initialAvatar.ifBlank { containerPreviewCovers[current].orEmpty() },
                         onBack = { popRoute() },
                         backdrop = pageBackdrop,
                         onPlay = { list, index -> playList(list, index, preferFirstSource = true) },
@@ -2618,7 +2697,8 @@ fun MelodyApp() {
                 visible = !selectionActive && !albumShelfOpen && route !is MusicRoute.Wallpaper && route !is MusicRoute.CheckUpdate,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(220)),
-                exit = slideOutVertically(tween(240)) { it / 2 } + fadeOut(tween(160)),
+                exit = if (albumShelfOpen) ExitTransition.None
+                    else slideOutVertically(tween(240)) { it / 2 } + fadeOut(tween(160)),
             ) {
                 Box(
                     modifier = Modifier
@@ -2645,10 +2725,12 @@ fun MelodyApp() {
                         width = if (!wideScreen) dockMiniWidth else null,
                         queueExpand = { 1f - dockBarShrink },
                         modifier = Modifier
-                            .offset(
-                                x = if (!wideScreen) dockMiniOffsetX else 0.dp,
-                                y = miniPlayerShift,
-                            )
+                            .offset {
+                                IntOffset(
+                                    x = (if (!wideScreen) dockMiniOffsetX else 0.dp).roundToPx(),
+                                    y = miniPlayerShift.roundToPx(),
+                                )
+                            }
                             .padding(
                                 bottom = if (wideScreen) {
                                     MiniPlayerToNavBarSpacing + 12.dp
@@ -2670,8 +2752,9 @@ fun MelodyApp() {
 
                     enter = slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 2 } +
                         fadeIn(tween(220)),
-                    exit = slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 } +
-                        fadeOut(tween(160)),
+                    exit = if (albumShelfOpen) ExitTransition.None
+                        else slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 } +
+                            fadeOut(tween(160)),
                 ) {
                     DockSlot(
                         selectedTab = selectedTab,
@@ -3482,7 +3565,7 @@ private fun QualitySheet(
     onPick: (AudioQuality) -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    val current = MusicLibrary.settings.value.quality
+    val current = rememberSetting { it.quality }
 
     HyperSheet(visible = visible, onDismiss = onDismiss, title = "音质", bodyScroll = true) {
         Column(modifier = Modifier.fillMaxWidth()) {

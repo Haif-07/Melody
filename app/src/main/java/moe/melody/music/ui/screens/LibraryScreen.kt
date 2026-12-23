@@ -31,6 +31,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
@@ -51,7 +54,6 @@ import moe.melody.music.music.HiddenLibrary
 import moe.melody.music.music.LocalLibrary
 import moe.melody.music.music.LibraryAlbum
 import moe.melody.music.music.LibraryArtist
-import moe.melody.music.music.LibraryCollections
 import moe.melody.music.music.LibraryDisplayMode
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.MusicSettings
@@ -65,10 +67,10 @@ import moe.melody.music.ui.components.SelectionBarState
 import moe.melody.music.ui.components.SongPairRow
 import moe.melody.music.ui.components.TrackRow
 import moe.melody.music.ui.utils.AlphabetSections
+import moe.melody.music.ui.utils.IndexedSongs
 import moe.melody.music.ui.utils.LibrarySortKey
 import moe.melody.music.ui.utils.hasAlphabetSections
 import moe.melody.music.ui.utils.songColumns
-import moe.melody.music.ui.utils.sortedForLibraryIndexed
 import moe.melody.music.ui.effects.miuix.cardGlass
 import moe.melody.music.ui.effects.miuix.cardGlassColors
 import moe.melody.music.ui.effects.miuix.rememberPopupBackdrop
@@ -189,12 +191,12 @@ fun LibraryScreen(
 
     val hiddenSongIds by HiddenLibrary.songIds.collectAsState()
     val hiddenFolderPaths by HiddenLibrary.folders.collectAsState()
-    val visibleLocalSongs = remember(localSongs, hiddenSongIds, hiddenFolderPaths) {
-        HiddenLibrary.visibleSongs(localSongs, hiddenSongIds, hiddenFolderPaths)
-    }
-    val visibleCloudSongs = remember(cloudSongs, hiddenFolderPaths) {
-        cloudSongs.filterNot { HiddenLibrary.isFolderHidden(it.folderPath, hiddenFolderPaths) }
-    }
+    val localData by rememberLibraryContentData(localSongs, hiddenSongIds, hiddenFolderPaths,
+        localDisplayMode, localSortKey, localSortDescending)
+    val cloudData by rememberLibraryContentData(cloudSongs, hiddenSongIds, hiddenFolderPaths,
+        cloudDisplayMode, cloudSortKey, cloudSortDescending, local = false)
+    val visibleLocalSongs = localData?.visibleSongs.orEmpty()
+    val visibleCloudSongs = cloudData?.visibleSongs.orEmpty()
 
     val customFolderPaths = remember(settings.scanFolders) {
         settings.scanFolders.mapNotNull { raw ->
@@ -204,20 +206,18 @@ fun LibraryScreen(
                 .takeIf { it.startsWith("/") }
         }
     }
-    val folders = remember(
-        visibleLocalSongs,
-        downloadPath,
-        hiddenFolderPaths,
-        customFolderPaths,
-        visibleCloudSongs,
-    ) {
-        val local = localFoldersOf(visibleLocalSongs, downloadPath, customFolderPaths)
-            .filterNot { HiddenLibrary.isFolderHidden(it.path, hiddenFolderPaths) }
-        val cloud = visibleCloudSongs.groupBy { it.folderPath.trimEnd('/') }
-            .filterKeys { it.isNotBlank() }
-            .map { (path, songs) -> LocalFolder(path, songs, isCloud = true) }
-            .sortedBy { it.path }
-        local + cloud
+    val folders by produceState<List<LocalFolder>>(emptyList(), tab, visibleLocalSongs, downloadPath,
+        hiddenFolderPaths, customFolderPaths, visibleCloudSongs) {
+        if (tab != 2) return@produceState
+        value = withContext(Dispatchers.Default) {
+            val local = localFoldersOf(visibleLocalSongs, downloadPath, customFolderPaths)
+                .filterNot { HiddenLibrary.isFolderHidden(it.path, hiddenFolderPaths) }
+            val cloud = visibleCloudSongs.groupBy { it.folderPath.trimEnd('/') }
+                .filterKeys { it.isNotBlank() }
+                .map { (path, songs) -> LocalFolder(path, songs, isCloud = true) }
+                .sortedBy { it.path }
+            local + cloud
+        }
     }
 
     val folderCardShape = rememberSquircleShape(20.dp)
@@ -267,34 +267,14 @@ fun LibraryScreen(
         if (loaded != null) WebDavApi.enrichSongs(loaded) { cloudSongs = it }
     }
 
-    val localIndex = remember(visibleLocalSongs, localSortKey, localSortDescending) {
-        visibleLocalSongs.sortedForLibraryIndexed(localSortKey, localSortDescending)
-    }
-    val cloudIndex = remember(visibleCloudSongs, cloudSortKey, cloudSortDescending) {
-        visibleCloudSongs.sortedForLibraryIndexed(cloudSortKey, cloudSortDescending)
-    }
+    val localIndex = localData?.index ?: IndexedSongs(emptyList(), emptyMap())
+    val cloudIndex = cloudData?.index ?: IndexedSongs(emptyList(), emptyMap())
     val sortedLocalSongs = localIndex.songs
     val sortedCloudSongs = cloudIndex.songs
-    val localAlbums = remember(visibleLocalSongs, localDisplayMode, localSortKey, localSortDescending) {
-        if (localDisplayMode == LibraryDisplayMode.ALBUMS) {
-            LibraryCollections.albums(visibleLocalSongs).sortedLibraryAlbums(localSortKey, localSortDescending)
-        } else emptyList()
-    }
-    val localArtists = remember(visibleLocalSongs, localDisplayMode, localSortKey, localSortDescending) {
-        if (localDisplayMode == LibraryDisplayMode.ARTISTS) {
-            LibraryCollections.artists(visibleLocalSongs).sortedLibraryArtists(localSortKey, localSortDescending)
-        } else emptyList()
-    }
-    val cloudAlbums = remember(visibleCloudSongs, cloudDisplayMode, cloudSortKey, cloudSortDescending) {
-        if (cloudDisplayMode == LibraryDisplayMode.ALBUMS)
-            LibraryCollections.albums(visibleCloudSongs).sortedLibraryAlbums(cloudSortKey, cloudSortDescending)
-        else emptyList()
-    }
-    val cloudArtists = remember(visibleCloudSongs, cloudDisplayMode, cloudSortKey, cloudSortDescending) {
-        if (cloudDisplayMode == LibraryDisplayMode.ARTISTS)
-            LibraryCollections.artists(visibleCloudSongs).sortedLibraryArtists(cloudSortKey, cloudSortDescending)
-        else emptyList()
-    }
+    val localAlbums = localData?.albums.orEmpty()
+    val localArtists = localData?.artists.orEmpty()
+    val cloudAlbums = cloudData?.albums.orEmpty()
+    val cloudArtists = cloudData?.artists.orEmpty()
     val songs = when (tab) {
         0 -> sortedLocalSongs
         1 -> sortedCloudSongs
@@ -422,8 +402,12 @@ fun LibraryScreen(
     val resolvedScrollBehavior = scrollBehavior ?: ownScrollBehavior
 
     val pageFade = rememberContentFade(emptyList<Song>())
+    var lastFadedTab by remember { mutableIntStateOf(tab) }
     LaunchedEffect(tab) {
-        pageFade.blink()
+        if (lastFadedTab != tab) {
+            lastFadedTab = tab
+            pageFade.blink()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -461,7 +445,7 @@ fun LibraryScreen(
                 .padding(start = contentStartInset, end = contentEndInset)
                 .clipToBounds()
                 .contentFade(pageFade),
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = 0,
 
             userScrollEnabled = false,
         ) { page ->
@@ -492,12 +476,18 @@ fun LibraryScreen(
             }
 
             val rowEndInset = if (libraryColumns == 1) AlphabetSideBarWidth else 0.dp
-            val pageLoading = page == 1 && cloudLoading
+            val pageLoading = when (page) {
+                0 -> localData == null
+                1 -> cloudLoading || cloudData == null
+                else -> localData == null || cloudData == null
+            }
 
             val listFade = rememberContentFade(pageSongs)
             val visibleSongs = listFade.shown
 
             val rows = if (pageSongs.isNotEmpty()) pageSongs else visibleSongs
+            val songRows = remember(rows, libraryColumns) { rows.chunked(libraryColumns) }
+            val albumRows = remember(pageAlbums) { pageAlbums.chunked(2) }
             val listSignature = when (page) {
                 0 -> "local-${localDisplayMode.name}-${localSortKey.ordinal}-$localSortDescending"
                 1 -> "cloud-${cloudDisplayMode.name}-${cloudSortKey.ordinal}-$cloudSortDescending"
@@ -540,7 +530,7 @@ fun LibraryScreen(
                                     onLongPressFolder = { hideFolderTarget = it },
                                 )
                             } else if (pageDisplayMode == LibraryDisplayMode.ALBUMS) {
-                                itemsIndexed(pageAlbums.chunked(2), key = { _, row -> row.first().key }) { _, row ->
+                                itemsIndexed(albumRows, key = { _, row -> row.first().key }, contentType = { _, _ -> "album-row" }) { _, row ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -553,14 +543,15 @@ fun LibraryScreen(
                                     }
                                 }
                             } else if (pageDisplayMode == LibraryDisplayMode.ARTISTS) {
-                                itemsIndexed(pageArtists, key = { _, artist -> artist.name }) { _, artist ->
+                                itemsIndexed(pageArtists, key = { _, artist -> artist.name }, contentType = { _, _ -> "artist-row" }) { _, artist ->
                                     LibraryArtistRow(artist) { onOpenLibraryArtist(artist) }
                                 }
                             } else {
                                 libraryPage(
                                     page = page,
                                     songs = rows,
-                                    loading = pageLoading,
+                                    songRows = songRows,
+                                    haptic = haptic,
                                     columns = libraryColumns,
                                     endInset = rowEndInset,
                                     multiSelect = multiSelect,
@@ -605,7 +596,7 @@ fun LibraryScreen(
                         }
                     }
                 }
-                val empty = if (page == 2) folders.isEmpty() else rows.isEmpty() && !pageLoading
+                val empty = if (page == 2) folders.isEmpty() && !pageLoading else rows.isEmpty() && !pageLoading
                 if (empty) {
                     Box(
                         modifier = Modifier
@@ -639,7 +630,8 @@ fun LibraryScreen(
 private fun LazyListScope.libraryPage(
     page: Int,
     songs: List<Song>,
-    loading: Boolean,
+    songRows: List<List<Song>>,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
     columns: Int,
     endInset: Dp,
     multiSelect: Boolean,
@@ -651,11 +643,10 @@ private fun LazyListScope.libraryPage(
 ) {
     if (songs.isNotEmpty()) {
         itemsIndexed(
-            songs.chunked(columns),
+            songRows,
             key = { _, group -> "$page-${group.first().id}" },
+            contentType = { _, _ -> "song-row" },
         ) { groupIndex, group ->
-
-            val haptic = LocalHapticFeedback.current
             SongPairRow(
                 pair = group,
                 startIndex = groupIndex * columns,
@@ -699,7 +690,7 @@ private fun LazyListScope.folderPage(
     onLongPressFolder: (LocalFolder) -> Unit,
 ) {
     if (folders.isEmpty()) return
-    itemsIndexed(folders, key = { _, folder -> folder.key }) { _, folder ->
+    itemsIndexed(folders, key = { _, folder -> folder.key }, contentType = { _, _ -> "folder-row" }) { _, folder ->
         val entry = folder
         val haptic = LocalHapticFeedback.current
         Card(

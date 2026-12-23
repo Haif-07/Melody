@@ -81,7 +81,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -128,7 +127,6 @@ import moe.melody.music.music.CloudTags
 import moe.melody.music.music.ListenMoeController
 import moe.melody.music.music.LyricLine
 import moe.melody.music.music.MusicLibrary
-import moe.melody.music.ui.components.FavoriteHeartRed
 import moe.melody.music.ui.utils.WindowFocusState
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
@@ -147,7 +145,8 @@ import moe.melody.music.ui.screens.LyricsFontRows
 import moe.melody.music.ui.screens.LyricsHighlightRows
 import moe.melody.music.ui.screens.LyricsPositionRows
 import moe.melody.music.ui.screens.TitlePositionRow
-import moe.melody.music.ui.utils.applyThemeAwareSystemBars
+import moe.melody.music.ui.utils.StatusBarIconAppearance
+import moe.melody.music.ui.utils.PlayerStatusBarOwner
 import moe.melody.music.ui.utils.isAppDarkTheme
 import moe.melody.music.ui.utils.isCompactWindow
 import moe.melody.music.ui.utils.rememberImmersiveCoverAllowed
@@ -434,11 +433,7 @@ fun HyperPlayerPageContent(
             textureMode -> (texturePalette?.edgeTop?.luminance() ?: 0f) > 0.179f
             else -> false
         }
-        DisposableEffect(lightSystemBars) {
-            val activity = context as? Activity
-            activity?.applyThemeAwareSystemBars(!lightSystemBars)
-            onDispose { activity?.applyThemeAwareSystemBars() }
-        }
+        StatusBarIconAppearance(lightIcons = !lightSystemBars, owner = PlayerStatusBarOwner)
         val lyricsBackgroundProgress = remember(state, isLandscape, isTablet) {
             { if (isLandscape || isTablet) 1f else state.sheet.pageProgress }
         }
@@ -2027,7 +2022,7 @@ private fun PlayerTransport(
                                             contentDescription = if (liked) "取消收藏" else "加入收藏",
                                             modifier = Modifier.size(fnIcon),
                                             colorFilter = ColorFilter.tint(
-                                                if (liked) FavoriteHeartRed else ControlTintDim,
+                                                if (liked) ControlTint else ControlTintDim,
                                             ),
                                         )
                                     }
@@ -2177,7 +2172,7 @@ private fun PlayerTitle(
         if (base == TextUnit.Unspecified) 13.sp else (base.toPx() + 2f).toSp()
     } * textScale
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .then(

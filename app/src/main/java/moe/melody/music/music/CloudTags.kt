@@ -6,6 +6,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class CloudTagInfo(
@@ -15,10 +16,12 @@ data class CloudTagInfo(
     val lyric: String? = null,
     val translation: String? = null,
     val cover: File? = null,
+    val genres: List<String> = emptyList(),
+    val genresRead: Boolean = true,
 ) {
     val isEmpty: Boolean
         get() = title.isNullOrBlank() && artist.isNullOrBlank() && album.isNullOrBlank() &&
-            lyric.isNullOrBlank() && cover == null
+            lyric.isNullOrBlank() && cover == null && genres.isEmpty()
 }
 
 object CloudTags {
@@ -53,6 +56,8 @@ object CloudTags {
                 title = json.optString("title").takeIf { it.isNotBlank() },
                 artist = json.optString("artist").takeIf { it.isNotBlank() },
                 album = json.optString("album").takeIf { it.isNotBlank() },
+                genres = MusicGenres.fromJson(json),
+                genresRead = json.has("genres"),
                 lyric = json.optString("lyric").takeIf { it.isNotBlank() },
                 translation = json.optString("translation").takeIf { it.isNotBlank() },
                 cover = img?.let { File(dir(context), it) }?.takeIf { it.isFile && it.length() > 0L },
@@ -78,6 +83,7 @@ object CloudTags {
             title = title.title,
             artist = title.artist,
             album = title.album,
+            genres = title.genres,
             lyric = lyric?.lyric,
             translation = lyric?.translation,
             cover = cover?.let { writeCover(ctx, path, it) },
@@ -110,6 +116,7 @@ object CloudTags {
             name = info.title?.takeIf { it.isNotBlank() } ?: song.name,
             artists = artists?.takeIf { it.isNotEmpty() } ?: song.artists,
             album = info.album?.takeIf { it.isNotBlank() } ?: song.album,
+            genres = info.genres.ifEmpty { song.genres },
             cover = info.cover?.let { Uri.fromFile(it).toString() } ?: song.cover,
         )
     }
@@ -127,6 +134,7 @@ object CloudTags {
                 put("title", info.title.orEmpty())
                 put("artist", info.artist.orEmpty())
                 put("album", info.album.orEmpty())
+                put("genres", JSONArray(info.genres))
                 put("lyric", info.lyric.orEmpty())
                 put("translation", info.translation.orEmpty())
                 put("img", info.cover?.name.orEmpty())

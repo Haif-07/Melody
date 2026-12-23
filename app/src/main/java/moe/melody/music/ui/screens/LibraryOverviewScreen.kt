@@ -6,7 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,10 +30,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
@@ -72,6 +71,8 @@ import moe.melody.music.ui.basic.chipBounce
 import moe.melody.music.ui.basic.rememberChipBounce
 import moe.melody.music.ui.components.CardInfoSection
 import moe.melody.music.ui.components.CardInfoAction
+import moe.melody.music.ui.components.MusicContainerDestination
+import moe.melody.music.ui.components.musicContainerSource
 import moe.melody.music.ui.components.EmptyState
 import moe.melody.music.ui.components.SectionHeadingBottomPadding
 import moe.melody.music.ui.components.SectionHeadingTopPadding
@@ -113,7 +114,7 @@ fun LibraryOverviewScreen(
     onMore: (Song) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (SavedAlbum) -> Unit,
-    onOpenAlbumShelf: () -> Unit,
+    onOpenAlbumShelf: (String?) -> Unit,
     onOpenArtist: (FollowedArtist) -> Unit,
     onOpenFollowedArtists: () -> Unit,
     onOpenLocalSongs: () -> Unit,
@@ -123,6 +124,7 @@ fun LibraryOverviewScreen(
     onLibrarySongMore: (Song) -> Unit,
     onRequestLocalPermission: () -> Unit,
     active: Boolean = true,
+    inView: Boolean = active,
     modifier: Modifier = Modifier,
     topInset: Dp = 0.dp,
     scrollBehavior: ScrollBehavior? = null,
@@ -185,6 +187,17 @@ fun LibraryOverviewScreen(
         followedArtists.asReversed().take(15)
     }
     val shelfAlbums = remember(savedAlbums) { savedAlbums.asReversed() }
+    var initialShelfAlbumKey by rememberSaveable { mutableStateOf(shelfAlbums.randomOrNull()?.key) }
+    var shelfEntered by remember { mutableStateOf(false) }
+    var focusedShelfAlbumKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(inView, shelfAlbums.isEmpty()) {
+        if (inView && shelfAlbums.isNotEmpty()) {
+            if (shelfEntered || shelfAlbums.none { it.key == initialShelfAlbumKey }) {
+                initialShelfAlbumKey = shelfAlbums.random().key
+            }
+            shelfEntered = true
+        }
+    }
 
     val titlePad = SectionTitleHorizontalPadding
     val cardPad = SectionCardHorizontalPadding
@@ -236,7 +249,7 @@ fun LibraryOverviewScreen(
                             Row(Modifier.fillMaxWidth().padding(start = titleStart, end = titleEnd),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 SectionHeading(text = "专辑架", modifier = Modifier.weight(1f))
-                                IconButton(onClick = onOpenAlbumShelf, backgroundColor = Color.Transparent,
+                                IconButton(onClick = { onOpenAlbumShelf(focusedShelfAlbumKey) }, backgroundColor = Color.Transparent,
                                     minWidth = 40.dp, minHeight = 40.dp) {
                                     Icon(painter = painterResource(R.drawable.ic_album_shelf_expand),
                                         contentDescription = "横屏展示专辑", modifier = Modifier.size(20.dp)
@@ -253,10 +266,12 @@ fun LibraryOverviewScreen(
                                     CardInfoSection(icon = MiuixIcons.Symbol.MyServices.toImageVector(),
                                         title = "还没有收藏专辑", subtitle = "在专辑详情页点击收藏，专辑就会出现在这里")
                                 }
-                            } else LibraryAlbumShelf(
+                            } else if (initialShelfAlbumKey != null) LibraryAlbumShelf(
                                 albums = shelfAlbums, onOpen = onOpenAlbum,
                                 contentStartInset = contentStartInset, contentEndInset = contentEndInset,
                                 active = active,
+                                onFocusedAlbumChange = { focusedShelfAlbumKey = it.key },
+                                initialAlbumKey = initialShelfAlbumKey,
                             )
                         }
                         LibraryModule.RECENT -> {
@@ -294,46 +309,25 @@ fun LibraryOverviewScreen(
                             )
                         }
                         LibraryModule.FOLLOWED_ARTISTS -> {
-                            ProfileFollowedArtistsHeading(
-                                startPadding = titleStart,
-                                endPadding = titleEnd,
-                                onClick = onOpenFollowedArtists,
-                            )
+                            ProfilePlaylistsHeading(title = "关注艺人", startPadding = titleStart, endPadding = titleEnd,
+                                onClick = onOpenFollowedArtists)
                             if (followedArtists.isEmpty()) {
-                                Card(
-                                    cornerRadius = 20.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = cardStart, end = cardEnd)
-                                        .cardGlass(cardShape),
-
-                                    insideMargin = PaddingValues(0.dp),
-                                    colors = cardColors,
+                                Card(cornerRadius = 20.dp,
+                                    modifier = Modifier.fillMaxWidth().padding(start = cardStart, end = cardEnd).cardGlass(cardShape),
+                                    insideMargin = PaddingValues(0.dp), colors = cardColors,
                                 ) {
-                                    CardInfoSection(
-                                        icon = MiuixIcons.Symbol.ContactsCircle.toImageVector(),
-                                        title = "还没有关注艺人",
-                                        subtitle = "你喜欢的歌手将显示在这里",
-                                    )
+                                    CardInfoSection(icon = MiuixIcons.Symbol.ContactsCircle.toImageVector(),
+                                        title = "还没有关注艺人", subtitle = "你喜欢的歌手将显示在这里")
                                 }
                             } else {
-                                LazyRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .overScrollHorizontal(),
+                                LazyRow(modifier = Modifier.fillMaxWidth().overScrollHorizontal(),
                                     contentPadding = PaddingValues(start = cardStart, end = cardEnd),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    itemsIndexed(
-                                        profileFollowedArtists,
-                                        key = { index, artist ->
-                                            "${artist.pluginId}\u0000${artist.name}\u0000${artist.id}\u0000$index"
-                                        },
-                                    ) { _, artist ->
-                                        ProfileFollowedArtistItem(
-                                            artist = artist,
-                                            onClick = { onOpenArtist(artist) },
-                                        )
+                                    itemsIndexed(profileFollowedArtists, key = { index, artist ->
+                                        "${artist.pluginId}\u0000${artist.name}\u0000${artist.id}\u0000$index"
+                                    }) { _, artist ->
+                                        ProfileFollowedArtistItem(artist = artist, onClick = { onOpenArtist(artist) })
                                     }
                                 }
                             }
@@ -425,6 +419,10 @@ private fun ProfileFollowedArtistItem(
             url = avatarPath ?: artist.avatar.ifBlank { null },
             modifier = Modifier
                 .size(64.dp)
+                .musicContainerSource(MusicContainerDestination.Artist(artist.name, artist.id, artist.pluginId,
+                    avatar = avatarPath ?: artist.avatar),
+                    sourceKey = "followed-artist:${artist.pluginId}:${artist.name}:${artist.id}",
+                    cornerRadius = 32.dp, shape = CircleShape, previewCover = avatarPath ?: artist.avatar)
                 .clip(CircleShape),
             corner = 100.dp,
             maxSize = CoverSize.SMALL.decode,
@@ -439,45 +437,6 @@ private fun ProfileFollowedArtistItem(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-@Composable
-private fun ProfileFollowedArtistsHeading(
-    startPadding: Dp,
-    endPadding: Dp,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(
-                start = startPadding,
-                end = endPadding,
-                top = SectionHeadingTopPadding,
-                bottom = SectionHeadingBottomPadding,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "关注艺人",
-            color = MiuixTheme.colorScheme.onSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
-            contentDescription = "查看关注的歌手",
-            modifier = Modifier.size(18.dp),
-            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
         )
     }
 }
@@ -567,6 +526,10 @@ private fun FollowedArtistGridItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
+                .musicContainerSource(MusicContainerDestination.Artist(artist.name, artist.id, artist.pluginId,
+                    avatar = avatarPath ?: artist.avatar),
+                    sourceKey = "followed-artist-grid:${artist.pluginId}:${artist.name}:${artist.id}",
+                    cornerRadius = 100.dp, shape = CircleShape, previewCover = avatarPath ?: artist.avatar)
                 .clip(CircleShape),
             corner = 100.dp,
             maxSize = CoverSize.MEDIUM.decode,

@@ -17,5 +17,6 @@ fun <T> rememberSetting(selector: (MusicSettings) -> T): T {
             .map { current.value(it) }
             .distinctUntilChanged()
     }
-    return flow.collectAsState(initial = selector(MusicLibrary.settings.value)).value
+    val initial = remember(flow) { selector(MusicLibrary.settings.value) }
+    return flow.collectAsState(initial = initial).value
 }

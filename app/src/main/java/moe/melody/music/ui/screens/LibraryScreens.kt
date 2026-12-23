@@ -75,13 +75,13 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import moe.melody.music.ui.utils.playlistColumns
 import moe.melody.music.ui.effects.miuix.cardGlass
 import moe.melody.music.ui.effects.miuix.cardGlassColors
+import moe.melody.music.ui.effects.miuix.rememberSquircleShape
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Image
-import top.yukonga.miuix.kmp.icon.symbol.Item
 import top.yukonga.miuix.kmp.icon.symbol.Rename
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -328,7 +328,7 @@ internal fun PlaylistCard(
             }.orEmpty()
         }.ifBlank { null }
     }
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = rememberSquircleShape(20.dp)
     val interaction = remember { MutableInteractionSource() }
     val bounce = rememberChipBounce(interaction)
 
@@ -339,6 +339,7 @@ internal fun PlaylistCard(
             destination = if (playlist.id == FavoritesPlaylistId) MusicContainerDestination.Favorites
                 else MusicContainerDestination.Playlist(playlist.id),
             sourceKey = "playlist:${playlist.id}", cornerRadius = 20.dp, shape = cardShape,
+            containerColor = scheme.surfaceContainer,
             enabled = !selectionMode,
             previewCover = cover,
         )

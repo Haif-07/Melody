@@ -1,4 +1,4 @@
-﻿package moe.melody.music.ui.screens
+package moe.melody.music.ui.screens
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -156,15 +156,17 @@ fun SettingsScreen(
                                     onClick = { MusicLibrary.setDefaultHomeTab(0) },
                                 ),
                                 DropdownItem(
-                                    text = "榜单",
+                                    text = "曲库",
                                     selected = homeTab == 1,
                                     onClick = { MusicLibrary.setDefaultHomeTab(1) },
                                 ),
                                 DropdownItem(
-                                    text = "曲库",
+                                    text = "记录",
                                     selected = homeTab == 2,
                                     onClick = { MusicLibrary.setDefaultHomeTab(2) },
                                 ),
+                                DropdownItem(text = "设置", selected = homeTab == 3,
+                                    onClick = { MusicLibrary.setDefaultHomeTab(3) }),
                             ),
                         )
                     },

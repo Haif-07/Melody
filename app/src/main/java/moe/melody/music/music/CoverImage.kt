@@ -1,4 +1,4 @@
-﻿package moe.melody.music.music
+package moe.melody.music.music
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -28,11 +29,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import moe.melody.music.ui.utils.rememberSetting
 import top.yukonga.miuix.kmp.basic.Icon
@@ -119,7 +117,10 @@ object CoverLoader {
                 value.width * value.height * 4
         }
 
-    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val locks = KeyedMutex<String>()
+    private val cacheLock = Any()
+    private var memoryGeneration = 0L
+    private var pinnedGeneration = 0L
 
     private val decodeLimiter = CoverDecodeLimiter()
 
@@ -129,7 +130,13 @@ object CoverLoader {
         }
 
     fun cached(url: String, maxSize: Int = 720, pinned: Boolean = false): ImageBitmap? =
-        if (pinned) pinnedCache.get(key(url, maxSize)) else memory.get(key(url, maxSize))
+        if (pinned) pinnedCache.get(key(url, maxSize)) ?: memory.get(key(url, maxSize))
+        else memory.get(key(url, maxSize)) ?: pinnedCache.get(key(url, maxSize))
+
+    private fun cachedForLoad(key: String, pinned: Boolean): ImageBitmap? = synchronized(cacheLock) {
+        if (pinned) pinnedCache.get(key) ?: memory.get(key)?.also { pinnedCache.put(key, it) }
+        else memory.get(key) ?: pinnedCache.get(key)
+    }
 
     /** Reuse the visible source artwork while a detail-sized copy is loading. */
     fun cachedBest(url: String): ImageBitmap? {
@@ -147,22 +154,20 @@ object CoverLoader {
     ): ImageBitmap? {
         if (url.isBlank()) return null
         val k = key(url, maxSize)
-        if (pinned) pinnedCache.get(k)?.let { return it }
-        memory.get(k)?.let { return it }
+        cachedForLoad(k, pinned)?.let { return it }
         return withContext(Dispatchers.IO) {
-            val mutex = locks.computeIfAbsent(k) { Mutex() }
-            try {
-                mutex.withLock {
-                    if (pinned) pinnedCache.get(k)?.let { return@withLock it }
-                    memory.get(k)?.let { return@withLock it }
-
-                    val image = readDisk(url, maxSize, foreground) ?: download(url, url, maxSize, foreground)
-                    image?.also {
-                        if (pinned) pinnedCache.put(k, it) else memory.put(k, it)
+            locks.withLock(k) {
+                cachedForLoad(k, pinned)?.let { return@withLock it }
+                val generation = synchronized(cacheLock) { if (pinned) pinnedGeneration else memoryGeneration }
+                val image = readDisk(url, maxSize, foreground) ?: download(url, url, maxSize, foreground)
+                image?.also {
+                    synchronized(cacheLock) {
+                        // Cache clearing can happen while network/decoding work
+                        // is suspended. Do not put that old request back in memory.
+                        if (pinned && generation == pinnedGeneration) pinnedCache.put(k, it)
+                        else if (!pinned && generation == memoryGeneration) memory.put(k, it)
                     }
                 }
-            } finally {
-                locks.remove(k, mutex)
             }
         }
     }
@@ -170,11 +175,14 @@ object CoverLoader {
     suspend fun pin(url: String, maxSize: Int = CoverSize.MEDIUM.decode): ImageBitmap? =
         load(url, maxSize, pinned = true, foreground = true)
 
-    fun clearPinned() {
+    fun clearPinned() = synchronized(cacheLock) {
+        pinnedGeneration++
         pinnedCache.evictAll()
     }
 
-    fun clearMemory() {
+    fun clearMemory() = synchronized(cacheLock) {
+        memoryGeneration++
+        pinnedGeneration++
         memory.evictAll()
         pinnedCache.evictAll()
     }
@@ -183,10 +191,7 @@ object CoverLoader {
         AppCache.deleteDir(diskDir())
     }
 
-    fun trimMemory() {
-        memory.evictAll()
-        pinnedCache.evictAll()
-    }
+    fun trimMemory() = clearMemory()
 
     private fun key(url: String, maxSize: Int): String = url + "@" + maxSize
 
@@ -326,6 +331,8 @@ fun NetCover(
     fallbackUrl: String? = null,
     fadeIn: Boolean = true,
     placeholderIcon: ImageVector = MiuixIcons.Symbol.OverseasMusic.toImageVector(),
+    onImageState: ((ImageBitmap?, Float) -> Unit)? = null,
+    onLoadedImage: ((String?, ImageBitmap?) -> Unit)? = null,
 ) {
     val radius = corner ?: rememberSetting { it.coverCornerRadius }.dp
 
@@ -366,6 +373,17 @@ fun NetCover(
             if (fadeIn) coverAlpha.animateTo(1f, tween(350, easing = FastOutSlowInEasing))
             else coverAlpha.snapTo(1f)
         }
+    }
+    if (onImageState != null) {
+        val observer by rememberUpdatedState(onImageState)
+        LaunchedEffect(visibleImage, coverAlpha) {
+            snapshotFlow { coverAlpha.value }.collect { alpha -> observer(visibleImage, alpha) }
+        }
+    }
+    if (onLoadedImage != null) {
+        val observer by rememberUpdatedState(onLoadedImage)
+        val loadedImage = image ?: cachedAlternative
+        LaunchedEffect(url, loadedImage) { observer(url, loadedImage) }
     }
 
     Box(

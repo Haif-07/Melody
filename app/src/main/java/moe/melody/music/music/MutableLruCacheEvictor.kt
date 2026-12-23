@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package moe.melody.music.music
 
 import androidx.media3.datasource.cache.Cache

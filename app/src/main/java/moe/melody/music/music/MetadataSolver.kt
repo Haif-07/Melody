@@ -134,8 +134,8 @@ internal object CoverResolver {
         val overrideUrl = CoverUrls.of(override)
         if (song.isLocal && !song.isCloud) {
             val supplied = CoverUrls.of(song.cover)
-            val fallback = supplied.takeIf { it.isNotBlank() && !LocalArtwork.isLocalArt(it) }
-                ?: overrideUrl
+            val fallback = (if (LocalArtwork.isLocalArt(supplied)) LocalArtwork.fallbackOf(supplied) else supplied)
+                .ifBlank { overrideUrl }
             return LocalArtwork.uriFor(song.localUri, forUrl(fallback, size))
         }
         if (overrideUrl.isNotBlank()) return overrideUrl

@@ -2,6 +2,7 @@
 
 # --- Android / Gradle 构建输出 ---
 /build
+**/build/
 app/build
 app/release
 hidden-api/build
@@ -42,7 +43,7 @@ temp_*/
 # --- 签名密钥（本地构建专用，不入库） ---
 *.jks
 *.keystore
-signing/
+/signing
 
 # --- 本地专用（密钥/内部文档，切勿上传）---
 _local/
@@ -67,3 +68,6 @@ Melox-main/
 *.apk
 release/
 dist/
+
+# --- 本地设计草稿 ---
+design/record-report-v1/

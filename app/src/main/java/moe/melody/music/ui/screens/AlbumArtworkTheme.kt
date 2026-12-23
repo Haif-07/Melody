@@ -1,35 +1,23 @@
 package moe.melody.music.ui.screens
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import moe.melody.music.music.CoverLoader
+import moe.melody.music.music.ArtworkColorCache
 import moe.melody.music.music.CoverSize
 import moe.melody.music.ui.effects.miuix.CardGlassStyle
 import moe.melody.music.ui.player.AlbumPalette
-import moe.melody.music.ui.player.AlbumPaletteExtractor
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
@@ -37,79 +25,34 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 internal data class AlbumArtwork(
     val bitmap: ImageBitmap,
     val palette: AlbumPalette?,
+    val fallbackColor: Color?,
 )
 
 @Composable
-internal fun rememberAlbumArtwork(cover: String?): AlbumArtwork? {
-    var artwork by remember { mutableStateOf<AlbumArtwork?>(null) }
-    LaunchedEffect(cover) {
+internal fun rememberAlbumArtwork(cover: String?, excludeNearWhite: Boolean = false): AlbumArtwork? {
+    var artwork by remember(if (excludeNearWhite) null else cover, excludeNearWhite) {
+        mutableStateOf<AlbumArtwork?>(null)
+    }
+    LaunchedEffect(cover, excludeNearWhite) {
         val url = cover?.takeIf { it.isNotBlank() }
         if (url == null) {
             artwork = null
             return@LaunchedEffect
         }
-        val bitmap = runCatching {
+        val bitmap = try {
             withContext(Dispatchers.Default) {
-                CoverLoader.load(url, maxSize = CoverSize.LARGE.decode, foreground = true)
+                (if (excludeNearWhite) CoverLoader.cachedBest(url) else null)
+                    ?: CoverLoader.cached(url, CoverSize.LARGE.decode, pinned = true)
+                    ?: CoverLoader.cached(url, CoverSize.LARGE.decode)
+                    ?: CoverLoader.load(url, maxSize = CoverSize.LARGE.decode, foreground = true)
             }
-        }.getOrNull() ?: return@LaunchedEffect
-        val palette = withContext(Dispatchers.Default) {
-            runCatching { AlbumPaletteExtractor.paletteOf(bitmap.asAndroidBitmap()) }.getOrNull()
-        }
-        artwork = AlbumArtwork(bitmap = bitmap, palette = palette)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null } ?: return@LaunchedEffect
+        val sample = ArtworkColorCache.sample(url, bitmap, excludeNearWhite)
+        artwork = AlbumArtwork(bitmap, sample.palette, sample.fallbackColor)
     }
     return artwork
 }
-
-
-
-
-
-@Composable
-internal fun AlbumBlurBackdrop(
-    artwork: AlbumArtwork?,
-    modifier: Modifier = Modifier,
-) {
-    val palette = artwork?.palette
-    val dominant = palette?.dominant ?: Color(0xFF2B2930)
-    val base = remember(dominant) { lerp(dominant, Color.Black, 0.72f) }
-    val topWash = remember(dominant) { lerp(dominant, Color.Black, 0.35f).copy(alpha = 0.46f) }
-    val bottomWash = Color.Black.copy(alpha = 0.72f)
-    val blurPx = with(LocalDensity.current) { 64.dp.toPx() }
-
-    Box(modifier = modifier.fillMaxSize().background(base)) {
-        val bitmap = artwork?.bitmap
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.38f
-                        scaleY = 1.38f
-                        renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
-                    },
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to topWash,
-                        0.45f to Color.Transparent,
-                        1f to bottomWash,
-                    ),
-                ),
-        )
-    }
-}
-
-
-
-
 
 internal fun albumControlColors(palette: AlbumPalette?, dark: Boolean): Colors {
     val base = if (dark) darkColorScheme() else lightColorScheme()

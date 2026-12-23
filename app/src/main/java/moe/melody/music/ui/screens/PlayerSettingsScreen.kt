@@ -2,7 +2,6 @@ package moe.melody.music.ui.screens
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
-import android.app.Activity
 import android.content.SharedPreferences
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -61,7 +60,6 @@ import moe.melody.music.ui.utils.ThemeModeDark
 import moe.melody.music.ui.utils.ThemeModeKey
 import moe.melody.music.ui.utils.ThemeModeLight
 import moe.melody.music.ui.utils.ThemeModeSystem
-import moe.melody.music.ui.utils.applyThemeAwareSystemBars
 import moe.melody.music.ui.utils.resolveDarkTheme
 import moe.melody.music.ui.utils.savedThemeMode
 import moe.melody.music.ui.utils.themePreferences
@@ -116,7 +114,6 @@ fun PlayerSettingsScreen(
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
         themeMode = mode
         themePrefs.edit().putString(ThemeModeKey, mode).apply()
-        (context as? Activity)?.applyThemeAwareSystemBars()
     }
     fun pickThemeColor(color: String) {
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)

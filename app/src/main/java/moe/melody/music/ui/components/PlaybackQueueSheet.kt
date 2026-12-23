@@ -38,6 +38,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -223,7 +224,10 @@ fun PlaybackQueueSheet(
             }
         }
     }
-    val activeScrollOffset by derivedStateOf { scrollOffsetForPage(pagerState.currentPage) }
+    val currentScrollOffsetForPage = rememberUpdatedState(scrollOffsetForPage)
+    val activeScrollOffset by remember(pagerState) {
+        derivedStateOf { currentScrollOffsetForPage.value(pagerState.currentPage) }
+    }
 
     val tabLabels = when {
         radioState.active -> listOf("日语流行歌曲", "韩语流行歌曲")

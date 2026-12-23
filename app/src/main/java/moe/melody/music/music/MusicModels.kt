@@ -35,6 +35,7 @@ data class Song(
     val albumArtist: String = "",
     val trackNumber: Int = 0,
     val discNumber: Int = 0,
+    val genres: List<String> = emptyList(),
 ) {
     val isLocal: Boolean get() = localUri.isNotBlank()
     val isCloud: Boolean get() = source == WebDavApi.SOURCE
@@ -71,6 +72,9 @@ data class Song(
     val albumText: String get() = album.ifBlank { "未知专辑" }
     val subtitle: String get() = "$artistText - $albumText"
 }
+
+/** Source IDs occupy separate namespaces, including local and online copies. */
+internal val Song.trackKey: String get() = "$source\u0000$id"
 
 data class SongComment(
     val userName: String,
@@ -137,6 +141,22 @@ enum class AudioQuality(val br: Int, val label: String, val bitrateText: String)
     LOSSLESS(999, "无损", "FLAC"),
 }
 
+enum class HomeModule(val key: String, val title: String) {
+    RECOMMENDATIONS("recommend", "猜你想听"),
+    PLAYLISTS("playlists", "推荐歌单"),
+    RANKINGS("rankings", "排行榜");
+
+    companion object {
+        val DEFAULTS = entries.toList()
+        fun ordered(modules: List<HomeModule>): List<HomeModule> {
+            val required = if (RECOMMENDATIONS in modules) modules else listOf(RECOMMENDATIONS) + modules
+            return required.distinct() + entries.filterNot { it in required }
+        }
+        fun decodeKeys(saved: String?): List<HomeModule> = saved.orEmpty().split(',')
+            .mapNotNull { key -> entries.firstOrNull { it.key == key } }.distinct()
+    }
+}
+
 enum class LibraryModule(val key: String, val title: String) {
     ALBUM_SHELF("album_shelf", "专辑架"),
     RECENT("recent", "最近播放"),
@@ -146,7 +166,7 @@ enum class LibraryModule(val key: String, val title: String) {
     CLOUD_SONGS("cloud_songs", "云端歌曲");
 
     companion object {
-        val DEFAULTS = listOf(ALBUM_SHELF, RECENT, PLAYLISTS, FOLLOWED_ARTISTS)
+        val DEFAULTS = listOf(ALBUM_SHELF, PLAYLISTS, FOLLOWED_ARTISTS)
 
         fun ordered(modules: List<LibraryModule>): List<LibraryModule> =
             modules.distinct() + entries.filterNot { it in modules }
@@ -165,10 +185,10 @@ data class MusicSettings(
     val bufferWaitSeconds: Int = DEFAULT_BUFFER_WAIT_SECONDS,
     val autoResume: Boolean = false,
     val radioModeEnabled: Boolean = false,
+    val homeModuleOrder: List<HomeModule> = HomeModule.DEFAULTS,
+    val hiddenHomeModules: Set<HomeModule> = emptySet(),
     val libraryModules: List<LibraryModule> = LibraryModule.DEFAULTS,
     val libraryModuleOrder: List<LibraryModule> = LibraryModule.entries.toList(),
-    val profileModuleOrder: List<ProfileModule> = ProfileModule.DEFAULTS,
-    val hiddenProfileModules: Set<ProfileModule> = emptySet(),
     val audioFade: Boolean = true,
 
     val nativePreviousSwitch: Boolean = false,
@@ -180,7 +200,7 @@ data class MusicSettings(
     val immersiveCover: Boolean = false,
     val coverFlipAnimation: Boolean = false,
 
-    val playerBackground: String = "blur",
+    val playerBackground: String = "texture",
     val flowStyle: String = "system",
     val lyricFontSize: Float = 24f,
 

@@ -43,7 +43,8 @@ internal fun rememberLyricPlaybackMetadata(): State<LyricPlaybackMetadata> {
     val metadata = remember {
         PlaybackController.state.map { it.lyricMetadata() }.distinctUntilChanged()
     }
-    return metadata.collectAsState(initial = PlaybackController.state.value.lyricMetadata())
+    val initial = remember(metadata) { PlaybackController.state.value.lyricMetadata() }
+    return metadata.collectAsState(initial = initial)
 }
 
 @Composable

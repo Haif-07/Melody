@@ -100,7 +100,9 @@ fun LyricPickerSheet(
         snapshotFlow { pagerState.targetPage }.collect { selectedTab = it }
     }
 
-    val activeScrollOffset by derivedStateOf { scrollOffsetOf(listStates, pagerState.currentPage) }
+    val activeScrollOffset by remember(listStates, pagerState) {
+        derivedStateOf { scrollOffsetOf(listStates, pagerState.currentPage) }
+    }
 
     val pick: (LyricoPlugin, LyricoCandidate) -> Unit = { plugin, candidate ->
         if (!fetching) {

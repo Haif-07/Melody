@@ -1,6 +1,7 @@
 package moe.melody.music.music
 
 internal class LruCacheMap<K, V>(private val maxSize: Int) {
+    private var revision = 0L
     private val map = object : LinkedHashMap<K, V>(maxSize.coerceAtLeast(1), 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
             size > maxSize
@@ -35,7 +36,19 @@ internal class LruCacheMap<K, V>(private val maxSize: Int) {
     fun remove(key: K): V? = map.remove(key)
 
     @Synchronized
-    fun clear() = map.clear()
+    fun clear() {
+        revision++
+        map.clear()
+    }
+
+    /** Prevent an in-flight calculation from repopulating a cache after clearing it. */
+    @Synchronized
+    fun generation(): Long = revision
+
+    @Synchronized
+    fun putIfGeneration(key: K, value: V, generation: Long) {
+        if (revision == generation) map[key] = value
+    }
 
     @Synchronized
     fun size(): Int = map.size

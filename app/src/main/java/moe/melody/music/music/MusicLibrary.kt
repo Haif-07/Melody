@@ -58,6 +58,9 @@ object MusicLibrary {
     private const val KEY_PREDICTIVE_BACK = "predictive_back"
     private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     private const val KEY_DEFAULT_HOME_TAB = "default_home_tab"
+    private const val KEY_HOME_NAVIGATION_MIGRATED = "home_navigation_v2"
+    private const val KEY_HOME_MODULE_ORDER = "home_module_order"
+    private const val KEY_HIDDEN_HOME_MODULES = "hidden_home_modules"
     private const val KEY_SORT_LOCAL_KEY = "library_sort_local_key"
     private const val KEY_LOCAL_DISPLAY_MODE = "local_library_display_mode"
     private const val KEY_CLOUD_DISPLAY_MODE = "cloud_library_display_mode"
@@ -120,8 +123,6 @@ object MusicLibrary {
     private const val KEY_RADIO_MODE_ENABLED = "radio_mode_enabled"
     private const val KEY_LIBRARY_MODULES = "library_modules"
     private const val KEY_LIBRARY_MODULE_ORDER = "library_module_order"
-    private const val KEY_PROFILE_MODULE_ORDER = "profile_module_order"
-    private const val KEY_HIDDEN_PROFILE_MODULES = "hidden_profile_modules"
     private const val KEY_LIBRARY_ALBUM_SHELF_MIGRATED = "library_album_shelf_migrated"
 
     private const val MAX_HISTORY = 200
@@ -196,6 +197,12 @@ object MusicLibrary {
     fun init(context: Context) {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_HOME_NAVIGATION_MIGRATED, false)) {
+            val previous = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0)
+            val migrated = when (previous) { 2 -> 1; 3 -> 2; else -> 0 }
+            prefs.edit().putInt(KEY_DEFAULT_HOME_TAB, migrated)
+                .putBoolean(KEY_HOME_NAVIGATION_MIGRATED, true).apply()
+        }
         WebDavApi.init(context)
 
         _settings.value = loadSettings()
@@ -204,7 +211,7 @@ object MusicLibrary {
             val saved = JSONArray(prefs.getString(KEY_PLAYLIST_CARD_ORDER, "[]"))
             (0 until saved.length()).map { saved.getString(it) }.distinct()
         }.getOrDefault(emptyList())
-        _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 2)
+        _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 3)
         _librarySort.value = loadLibrarySort()
         _localDisplayMode.value = runCatching {
             LibraryDisplayMode.valueOf(prefs.getString(KEY_LOCAL_DISPLAY_MODE, null).orEmpty())
@@ -235,6 +242,10 @@ object MusicLibrary {
                     }
                 }
                 if (published) break
+            }
+            ArtworkContrastTestAlbum.restoreCoverIfPresent(appContext)
+            if (appContext.resources.getBoolean(moe.melody.music.R.bool.artwork_contrast_test_album)) {
+                ArtworkContrastTestAlbum.addOnce(appContext)
             }
         }
     }
@@ -340,8 +351,8 @@ object MusicLibrary {
         lyricCentered = prefs.getBoolean(KEY_LYRIC_CENTERED, true),
         immersiveCover = prefs.getBoolean(KEY_IMMERSIVE_COVER, false),
         coverFlipAnimation = prefs.getBoolean(KEY_COVER_FLIP, false),
-        playerBackground = prefs.getString(KEY_PLAYER_BACKGROUND, "blur")
-            ?.takeIf { it == "blur" || it == "texture" } ?: "blur",
+        playerBackground = prefs.getString(KEY_PLAYER_BACKGROUND, "texture")
+            ?.takeIf { it == "blur" || it == "texture" } ?: "texture",
         flowStyle = prefs.getString(KEY_FLOW_STYLE, "system") ?: "system",
         lyricFontSize = prefs.getFloat(KEY_LYRIC_FONT_SIZE, 24f).coerceIn(14f, 36f),
         lyricFontWeight = prefs.getInt(KEY_LYRIC_FONT_WEIGHT, 500).coerceIn(300, 900),
@@ -381,11 +392,12 @@ object MusicLibrary {
         xiaomiSuperIslandThemeColor = prefs.getBoolean(KEY_XIAOMI_SUPER_ISLAND_THEME_COLOR, false),
         autoResume = prefs.getBoolean(KEY_AUTO_RESUME, false),
         radioModeEnabled = prefs.getBoolean(KEY_RADIO_MODE_ENABLED, false),
+        homeModuleOrder = HomeModule.ordered(HomeModule.decodeKeys(prefs.getString(KEY_HOME_MODULE_ORDER, null))),
+        hiddenHomeModules = HomeModule.decodeKeys(prefs.getString(KEY_HIDDEN_HOME_MODULES, null)).toSet() -
+            HomeModule.RECOMMENDATIONS,
         libraryModules = loadLibraryModules(),
         libraryModuleOrder = LibraryModule.decodeOrder(prefs.getString(KEY_LIBRARY_MODULE_ORDER, null)
             ?: prefs.getString(KEY_LIBRARY_MODULES, null)),
-        profileModuleOrder = ProfileModule.decodeOrder(prefs.getString(KEY_PROFILE_MODULE_ORDER, null)),
-        hiddenProfileModules = ProfileModule.decodeKeys(prefs.getString(KEY_HIDDEN_PROFILE_MODULES, null)).toSet(),
         audioFade = prefs.getBoolean(KEY_AUDIO_FADE, true),
         nativePreviousSwitch = prefs.getBoolean(KEY_NATIVE_PREVIOUS, false),
         showLyricRoman = prefs.getBoolean(KEY_SHOW_LYRIC_ROMAN, false),
@@ -458,7 +470,7 @@ object MusicLibrary {
         SearchHistoryStore.reload()
         _settings.value = loadSettings()
         _favoritesCover.value = prefs.getString(KEY_FAVORITES_COVER, "").orEmpty()
-        _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 2)
+        _defaultHomeTab.value = prefs.getInt(KEY_DEFAULT_HOME_TAB, 0).coerceIn(0, 3)
         _librarySort.value = loadLibrarySort()
         _followedArtists.value = decodeFollowedArtists(prefs.getString(KEY_FOLLOWED_ARTISTS, null))
         WallpaperManager.reloadSettings()
@@ -840,7 +852,7 @@ object MusicLibrary {
     }
 
     fun setDefaultHomeTab(tab: Int) {
-        val normalized = tab.coerceIn(0, 2)
+        val normalized = tab.coerceIn(0, 3)
         _defaultHomeTab.value = normalized
         prefs.edit().putInt(KEY_DEFAULT_HOME_TAB, normalized).apply()
     }
@@ -857,8 +869,9 @@ object MusicLibrary {
     private fun loadLibraryModules(): List<LibraryModule> {
         val saved = prefs.getString(KEY_LIBRARY_MODULES, null) ?: return LibraryModule.DEFAULTS
         val modules = LibraryModule.decodeKeys(saved).toMutableList()
-        if (!prefs.getBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, false)) {
-            if (LibraryModule.ALBUM_SHELF !in modules) modules.add(0, LibraryModule.ALBUM_SHELF)
+        val shelfMissing = LibraryModule.ALBUM_SHELF !in modules
+        if (shelfMissing) modules.add(0, LibraryModule.ALBUM_SHELF)
+        if (shelfMissing || !prefs.getBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, false)) {
             prefs.edit()
                 .putString(KEY_LIBRARY_MODULES, modules.joinToString(",") { it.key })
                 .putBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, true)
@@ -874,19 +887,19 @@ object MusicLibrary {
 
     fun setLibraryLayout(order: List<LibraryModule>, hidden: Set<LibraryModule>) {
         val normalized = LibraryModule.ordered(order)
-        val visible = normalized.filterNot { it in hidden }
+        val visible = normalized.filter { it == LibraryModule.ALBUM_SHELF || it !in hidden }
         _settings.value = _settings.value.copy(libraryModules = visible, libraryModuleOrder = normalized)
         prefs.edit().putString(KEY_LIBRARY_MODULES, visible.joinToString(",") { it.key })
             .putString(KEY_LIBRARY_MODULE_ORDER, normalized.joinToString(",") { it.key })
             .putBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, true).apply()
     }
 
-    fun setProfileLayout(order: List<ProfileModule>, hidden: Set<ProfileModule>) {
-        val normalized = ProfileModule.ordered(order)
-        _settings.value = _settings.value.copy(profileModuleOrder = normalized, hiddenProfileModules = hidden)
-        prefs.edit().putString(KEY_PROFILE_MODULE_ORDER, normalized.joinToString(",") { it.key })
-            .putString(KEY_HIDDEN_PROFILE_MODULES, normalized.filter { it in hidden }.joinToString(",") { it.key })
-            .apply()
+    fun setHomeLayout(order: List<HomeModule>, hidden: Set<HomeModule>) {
+        val normalized = HomeModule.ordered(order)
+        val normalizedHidden = hidden - HomeModule.RECOMMENDATIONS
+        _settings.value = _settings.value.copy(homeModuleOrder = normalized, hiddenHomeModules = normalizedHidden)
+        prefs.edit().putString(KEY_HOME_MODULE_ORDER, normalized.joinToString(",") { it.key })
+            .putString(KEY_HIDDEN_HOME_MODULES, normalizedHidden.joinToString(",") { it.key }).apply()
     }
 
     fun setAdvancedMaterial(enabled: Boolean) {
@@ -1471,6 +1484,7 @@ internal fun Song.toJson(): JSONObject = JSONObject().apply {
     put("name", name)
     put("artists", JSONArray().also { a -> artists.forEach { a.put(it) } })
     put("album", album)
+    if (genres.isNotEmpty()) put("genres", JSONArray(genres))
     if (albumArtist.isNotBlank()) put("albumArtist", albumArtist)
     if (trackNumber > 0) put("trackNumber", trackNumber)
     if (discNumber > 0) put("discNumber", discNumber)
@@ -1517,12 +1531,13 @@ internal fun songFromJson(o: JSONObject): Song {
         albumArtist = o.optString("albumArtist"),
         trackNumber = o.optInt("trackNumber"),
         discNumber = o.optInt("discNumber"),
+        genres = MusicGenres.fromJson(o),
         picId = o.optString("picId"),
         lyricId = o.optString("lyricId"),
         durationMs = o.optLong("duration", 0L),
         source = source,
         cover = if (source == "local" && localUri.isNotBlank()) {
-            LocalArtwork.uriFor(localUri)
+            LocalArtwork.uriFor(localUri, if (LocalArtwork.isLocalArt(cover)) LocalArtwork.fallbackOf(cover) else cover)
         } else {
             cover
         },

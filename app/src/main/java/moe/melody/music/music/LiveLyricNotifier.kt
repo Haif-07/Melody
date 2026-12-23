@@ -143,7 +143,12 @@ object LiveLyricNotifier {
                 builder.setRequestPromotedOngoing(true)
             }
         }
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
+        } catch (_: SecurityException) {
+            // Permission may be revoked after the initial check while the cover loads.
+            cancel(context)
+        }
     }
 
     private fun shortLyric(text: String): String {

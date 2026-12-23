@@ -36,7 +36,13 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal data class CustomizeModuleItem(val key: String, val title: String, val summary: String, val visible: Boolean)
+internal data class CustomizeModuleItem(
+    val key: String,
+    val title: String,
+    val summary: String,
+    val visible: Boolean,
+    val toggleEnabled: Boolean = true,
+)
 
 @Composable
 internal fun CustomizeModuleList(
@@ -74,7 +80,7 @@ internal fun CustomizeModuleList(
             }
         }
     }
-    // These two menus contain at most six rows. Keep the lifted row composed while
+    // These menus contain at most six rows. Keep the lifted row composed while
     // scrolling so dragging from one end to the other cannot recycle it away.
     Column(
         Modifier.fillMaxWidth().heightIn(max = 360.dp)
@@ -90,7 +96,7 @@ internal fun CustomizeModuleList(
                         .dragReorderItem(item.key, index, state, true, ::geometry),
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -101,10 +107,12 @@ internal fun CustomizeModuleList(
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(item.title, fontSize = 16.sp)
-                            Text(item.summary, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            if (item.summary.isNotBlank()) Text(item.summary, fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         }
                         Switch(
-                            checked = item.visible, enabled = !state.isDragging && !state.settling,
+                            checked = item.visible,
+                            enabled = item.toggleEnabled && !state.isDragging && !state.settling,
                             modifier = Modifier.semantics { contentDescription = "显示${item.title}" },
                             onCheckedChange = { onToggle(item.key, it) },
                         )

@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.lerp
@@ -31,6 +33,7 @@ import top.yukonga.miuix.kmp.nav.transition.NavMotion
 import top.yukonga.miuix.kmp.nav.transition.NavSettleSpec
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import moe.melody.music.ui.effects.miuix.rememberSquircleShape
 
 /** Describes the destination without coupling reusable cards to the activity's route classes. */
 internal data class MusicContainerKey(val type: String, val identity: List<String> = emptyList())
@@ -65,6 +68,12 @@ internal sealed interface MusicContainerDestination {
     data object Favorites : MusicContainerDestination {
         override val bindingKey get() = MusicContainerKey("favorites")
     }
+    data class Artist(val name: String, val id: String = "", val pluginId: String = "",
+        val librarySongs: List<Song>? = null, val avatar: String = "") : MusicContainerDestination {
+        override val bindingKey get() = MusicContainerKey("artist", listOf(name, id, pluginId,
+            librarySongs?.firstOrNull()?.source.orEmpty(), librarySongs?.firstOrNull()?.id.orEmpty()))
+    }
+
 }
 
 internal typealias MusicContainerRouteFactory = (NavKey, MusicContainerDestination, String?) -> NavKey
@@ -126,7 +135,17 @@ internal fun Modifier.musicContainerSource(
     val factory = LocalMusicContainerRoutes.current ?: return this
     val origin = LocalNavTransitionScope.current.entryKey ?: return this
     val route = remember(factory, origin, destination, previewCover) { factory(origin, destination, previewCover) }
-    val surface = rememberMusicContainerSurface(previewCover, containerColor)
+    val artworkSurface = when (destination) {
+        is MusicContainerDestination.Playlist, MusicContainerDestination.Favorites -> null
+        else -> previewCover
+    }
+    val surface = rememberMusicContainerSurface(artworkSurface, containerColor)
+    val outline = shape ?: rememberSquircleShape(cornerRadius)
     return navTransitionSource(route, cornerRadius = cornerRadius, containerColor = surface,
-        shape = shape, sourceKey = sourceKey)
+        shape = outline, sourceKey = sourceKey).graphicsLayer {
+        this.shape = outline
+        clip = true
+        // Confine backdrop/blur child layers to the card before Miuix retains its drawing.
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
 }

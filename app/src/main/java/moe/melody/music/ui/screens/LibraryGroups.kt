@@ -2,6 +2,7 @@ package moe.melody.music.ui.screens
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -95,7 +96,10 @@ internal fun LibraryArtistRow(artist: LibraryArtist, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NetCover(avatar, modifier = Modifier.size(60.dp), corner = 30.dp,
+        NetCover(avatar, modifier = Modifier.size(60.dp)
+            .musicContainerSource(MusicContainerDestination.Artist(artist.name, librarySongs = artist.songs,
+                avatar = avatar.orEmpty()), sourceKey = "library-artist:${artist.name}",
+                cornerRadius = 30.dp, shape = CircleShape, previewCover = avatar), corner = 30.dp,
             contentDescription = artist.name, placeholderIcon = MiuixIcons.Symbol.ContactsCircle.toImageVector())
         Column(modifier = Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(artist.name, color = MiuixTheme.colorScheme.onSurface, fontSize = 17.sp,
