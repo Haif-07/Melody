@@ -40,7 +40,7 @@ internal fun ProfileTasteCard(period: ListeningPeriod) {
 @Composable
 private fun ProfileArtistTasteChip(artist: ListeningArtist, percentage: Long) {
     val background = MiuixTheme.colorScheme.secondaryContainer
-    val foreground = MiuixTheme.colorScheme.onSecondaryContainer
+    val foreground = MiuixTheme.colorScheme.onSurface
     Card(cornerRadius = 20.dp, insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         colors = CardDefaults.defaultColors(color = background, contentColor = foreground)) {
         Text("${artist.name} $percentage%", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = foreground)
