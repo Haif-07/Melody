@@ -66,8 +66,18 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.TimeLapse
 import top.yukonga.miuix.kmp.icon.symbol.Tune
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -192,10 +202,16 @@ internal fun SourceListControls(
         onDismiss = { showFilters = false },
         sections = listOf(
             GlassMenuSection(SourceEnabledFilter.entries.map { option ->
-                GlassMenuOption(option.label, selected = enabled == option) { onEnabledFilter(option) }
+                GlassMenuOption(option.label, icon = when (option) {
+                    SourceEnabledFilter.ALL -> MiuixIcons.Symbol.SelectAll
+                    SourceEnabledFilter.ENABLED -> MiuixIcons.Symbol.Play
+                    SourceEnabledFilter.DISABLED -> MiuixIcons.Symbol.Close1
+                }.toImageVector(), selected = enabled == option) { onEnabledFilter(option) }
             }),
-            GlassMenuSection(listOf(GlassMenuOption("全部来源站点", selected = host == null) { onHostFilter(null) }) +
-                hosts.map { option -> GlassMenuOption(option, selected = host == option) { onHostFilter(option) } }),
+            GlassMenuSection(listOf(GlassMenuOption("全部来源站点", icon = MiuixIcons.Symbol.Link.toImageVector(),
+                selected = host == null) { onHostFilter(null) }) +
+                hosts.map { option -> GlassMenuOption(option, icon = MiuixIcons.Symbol.Link.toImageVector(),
+                    selected = host == option) { onHostFilter(option) } }),
         ),
     )
     GlassMenuSectionsPopup(
@@ -203,7 +219,12 @@ internal fun SourceListControls(
         anchorContent = { Icon(MiuixIcons.Symbol.Sort1.toTopBarVector(), null, modifier = Modifier.size(iconSize), tint = sortTint) },
         onDismiss = { showSort = false },
         sections = listOf(GlassMenuSection(SourceListSort.entries.map { option ->
-            GlassMenuOption(option.label, selected = sort == option) { onSort(option) }
+            GlassMenuOption(option.label, icon = when (option) {
+                SourceListSort.PRIORITY -> MiuixIcons.Symbol.Sort1
+                SourceListSort.LATENCY -> MiuixIcons.Symbol.TimeLapse
+                SourceListSort.NAME -> MiuixIcons.Symbol.Edit
+                SourceListSort.RECENT_TEST -> MiuixIcons.Symbol.Refresh
+            }.toImageVector(), selected = sort == option) { onSort(option) }
         })),
     )
 }
@@ -280,13 +301,13 @@ internal fun SourcePluginRow(
         onDismiss = { expanded = false },
         sections = listOf(
             GlassMenuSection(listOf(
-                GlassMenuOption("测试音源", onClick = onTest),
-                GlassMenuOption("自定义名称", onClick = onRename),
-                GlassMenuOption("更新音源", onClick = onRefresh),
-                GlassMenuOption("分享音源", onClick = onShare),
-                GlassMenuOption("设为首选", selected = preferred, onClick = onPreferred),
+                GlassMenuOption("测试音源", icon = MiuixIcons.Symbol.Refresh.toImageVector(), onClick = onTest),
+                GlassMenuOption("自定义名称", icon = MiuixIcons.Symbol.Edit.toImageVector(), onClick = onRename),
+                GlassMenuOption("更新音源", icon = MiuixIcons.Symbol.Refresh.toImageVector(), onClick = onRefresh),
+                GlassMenuOption("分享音源", icon = MiuixIcons.Symbol.Share.toImageVector(), onClick = onShare),
+                GlassMenuOption("设为首选", icon = MiuixIcons.Symbol.Favorites.toImageVector(), selected = preferred, onClick = onPreferred),
             )),
-            GlassMenuSection(listOf(GlassMenuOption("删除音源", onClick = onDelete))),
+            GlassMenuSection(listOf(GlassMenuOption("删除音源", icon = MiuixIcons.Symbol.Delete.toImageVector(), onClick = onDelete))),
         ),
     )
 }
@@ -330,6 +351,7 @@ internal fun SourceTestDialog(
             title = "测试范围", backdrop = backdrop,
             entry = DropdownEntry(items = SourceTestScope.entries.map { option ->
                 DropdownItem(text = "${option.label}（${counts[option] ?: 0}）", selected = testScope == option,
+                    icon = { modifier -> Icon(MiuixIcons.Symbol.SelectAll.toImageVector(), null, modifier.size(24.dp)) },
                     onClick = { testScope = option })
             }),
         )

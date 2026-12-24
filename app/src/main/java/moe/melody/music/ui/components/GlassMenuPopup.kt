@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -22,7 +23,9 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
@@ -158,6 +161,42 @@ private fun BoxScope.GlassMenuSectionsContent(
 ) {
     val haptic = LocalHapticFeedback.current
     val show = rememberMenuShow(expanded)
+    // GlassIconDropdownMenu in miuix 0.9.5-rc06 drops DropdownItem.icon.
+    // Render action menus through GlassPopupItem, which accepts the icon directly.
+    if (sections.all { section -> section.options.all { it.submenu.isEmpty() } }) {
+        GlassTransformPopup(
+            show = show.value,
+            onDismissRequest = onDismiss,
+            anchor = anchor,
+            backdrop = backdrop,
+            anchorContent = anchorContent,
+        ) {
+            sections.forEachIndexed { index, section ->
+                section.options.forEach { option ->
+                    GlassPopupItem(
+                        text = option.label,
+                        icon = option.icon,
+                        selected = option.selected,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onDismiss()
+                            option.onClick()
+                        },
+                    )
+                }
+                if (index < sections.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(
+                            horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
+                            vertical = GlassPopupDefaults.DividerPaddingVertical,
+                        ),
+                        thickness = GlassPopupDefaults.DividerThickness,
+                    )
+                }
+            }
+        }
+        return
+    }
     fun optionItem(option: GlassMenuOption): DropdownItem = DropdownItem(
         text = option.label,
         selected = option.selected,

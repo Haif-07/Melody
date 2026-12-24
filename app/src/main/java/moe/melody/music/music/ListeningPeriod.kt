@@ -48,7 +48,6 @@ internal fun groupListeningAlbums(tracks: List<ListeningTrack>): List<ListeningA
 data class ListeningEvent(val id: String, val song: Song, val startedAtMs: Long)
 data class ListeningTrajectoryGroup(val startMs: Long, val endMs: Long,
     val count: Int, val preview: List<ListeningEvent>)
-data class ListeningGenre(val name: String, val durationMs: Long, val songs: Int)
 data class ListeningTotals(val durationMs: Long, val plays: Long)
 
 /** Daily sheet data; loading it never decodes or ranks the day's complete song list. */
@@ -72,18 +71,15 @@ data class ListeningPeriod(
     val completeDetails: Boolean = true,
     val artistDurationMs: Long = 0L,
     val topAlbums: List<ListeningAlbum> = emptyList(),
-    val genres: List<ListeningGenre> = emptyList(),
-    val genreSongs: Int = 0,
     val latestNightEvent: ListeningEvent? = null,
 ) {
     val listeningDays: Int get() = days.count { it.durationMs > 0L }
 }
 
 internal fun readListeningPeriod(db: SQLiteDatabase, start: LocalDate, end: LocalDate,
-    includeCovers: Boolean, trackLimit: Int, includeGenres: Boolean, includeAlbums: Boolean,
+    includeCovers: Boolean, trackLimit: Int, includeAlbums: Boolean,
     includeNightEvent: Boolean): ListeningPeriod {
     val args = arrayOf(start.toString(), end.toString())
-    val localGenres by lazy { LocalLibrary.songs.value.associate { it.id to it.genres } }
     val days = mutableListOf<ListeningDay>()
     db.rawQuery("SELECT day, duration_ms, plays FROM days WHERE day BETWEEN ? AND ? ORDER BY day", args).use {
         while (it.moveToNext()) days += ListeningDay(LocalDate.parse(it.getString(0)), it.getLong(1), it.getLong(2))
@@ -93,14 +89,8 @@ internal fun readListeningPeriod(db: SQLiteDatabase, start: LocalDate, end: Loca
     db.rawQuery("SELECT d.track_key, t.song, SUM(d.duration_ms), SUM(d.plays) FROM track_days d JOIN tracks t ON t.track_key = d.track_key WHERE d.day BETWEEN ? AND ? GROUP BY d.track_key ORDER BY SUM(d.plays) DESC, SUM(d.duration_ms) DESC, d.track_key", args).use {
         while (it.moveToNext()) {
             val song = runCatching { songFromJson(JSONObject(it.getString(1))) }.getOrNull() ?: continue
-            val genres = if (!includeGenres) song.genres else song.genres.ifEmpty {
-                if (song.isLocal) localGenres[song.id].orEmpty()
-                else MusicFreeRuntime.parseSource(song.source)?.second
-                    ?.let { plugin -> SourceApi.cachedItem(plugin, song.id)?.let(MusicGenres::fromJson) }.orEmpty()
-            }
-            val resolved = if (genres == song.genres) song else song.copy(genres = genres)
-            songsByKey[it.getString(0)] = resolved
-            tracks += ListeningTrack(resolved, it.getLong(2), it.getLong(3))
+            songsByKey[it.getString(0)] = song
+            tracks += ListeningTrack(song, it.getLong(2), it.getLong(3))
         }
     }
     val artistDurations = mutableMapOf<String, Long>()
@@ -116,19 +106,6 @@ internal fun readListeningPeriod(db: SQLiteDatabase, start: LocalDate, end: Loca
             }
         }
     }
-    var genreSongs = 0
-    val genreGroups = mutableMapOf<String, ListeningGenre>()
-    if (includeGenres) heardTracks.forEach { track ->
-        val names = MusicGenres.normalize(track.song.genres)
-        if (names.isNotEmpty()) genreSongs++
-        names.forEach { name ->
-            val previous = genreGroups[name]
-            genreGroups[name] = ListeningGenre(name, (previous?.durationMs ?: 0L) + track.durationMs,
-                (previous?.songs ?: 0) + 1)
-        }
-    }
-    val genres = genreGroups.values
-        .sortedWith(compareByDescending<ListeningGenre> { it.durationMs }.thenByDescending { it.songs }.thenBy { it.name })
     val hours = MutableList(24) { 0L }
     db.rawQuery("SELECT hour, SUM(duration_ms) FROM hours WHERE day BETWEEN ? AND ? GROUP BY hour", args).use {
         while (it.moveToNext()) it.getInt(0).takeIf { hour -> hour in hours.indices }?.let { hour ->
@@ -173,5 +150,5 @@ internal fun readListeningPeriod(db: SQLiteDatabase, start: LocalDate, end: Loca
             .take(10).map { ListeningArtist(it.key, it.value) },
         artistSongs, covers, hours, completeDetails = kotlin.math.abs(duration - tracks.sumOf { it.durationMs }) < 1_000L,
         artistDurationMs = artistDurations.values.sum(), topAlbums = albums,
-        genres = genres, genreSongs = genreSongs, latestNightEvent = nightEvent)
+        latestNightEvent = nightEvent)
 }

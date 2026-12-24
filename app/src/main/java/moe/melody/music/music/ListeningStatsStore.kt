@@ -79,12 +79,12 @@ object ListeningStatsStore {
     }
 
     suspend fun readPeriod(start: LocalDate, end: LocalDate, includeCovers: Boolean = false,
-        trackLimit: Int = 10, includeGenres: Boolean = false, includeAlbums: Boolean = false,
+        trackLimit: Int = 10, includeAlbums: Boolean = false,
         includeNightEvent: Boolean = false): ListeningPeriod =
         withContext(io) {
             if (!::database.isInitialized) ListeningPeriod(start, end)
             else readListeningPeriod(database.readableDatabase, start, end, includeCovers, trackLimit,
-                includeGenres, includeAlbums, includeNightEvent)
+                includeAlbums, includeNightEvent)
         }
 
     /** Comparisons need only totals; avoid decoding an entire previous period. */

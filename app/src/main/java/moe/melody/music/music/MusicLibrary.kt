@@ -123,7 +123,6 @@ object MusicLibrary {
     private const val KEY_RADIO_MODE_ENABLED = "radio_mode_enabled"
     private const val KEY_LIBRARY_MODULES = "library_modules"
     private const val KEY_LIBRARY_MODULE_ORDER = "library_module_order"
-    private const val KEY_LIBRARY_ALBUM_SHELF_MIGRATED = "library_album_shelf_migrated"
 
     private const val MAX_HISTORY = 200
 
@@ -867,16 +866,9 @@ object MusicLibrary {
     }
 
     private fun loadLibraryModules(): List<LibraryModule> {
-        val saved = prefs.getString(KEY_LIBRARY_MODULES, null) ?: return LibraryModule.DEFAULTS
-        val modules = LibraryModule.decodeKeys(saved).toMutableList()
-        val shelfMissing = LibraryModule.ALBUM_SHELF !in modules
-        if (shelfMissing) modules.add(0, LibraryModule.ALBUM_SHELF)
-        if (shelfMissing || !prefs.getBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, false)) {
-            prefs.edit()
-                .putString(KEY_LIBRARY_MODULES, modules.joinToString(",") { it.key })
-                .putBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, true)
-                .apply()
-        }
+        val saved = prefs.getString(KEY_LIBRARY_MODULES, null)
+        val modules = (saved?.let { LibraryModule.decodeKeys(it) } ?: LibraryModule.DEFAULTS).toMutableList()
+        if (LibraryModule.ALBUM_SHELF !in modules) modules.add(0, LibraryModule.ALBUM_SHELF)
         return modules
     }
 
@@ -890,8 +882,7 @@ object MusicLibrary {
         val visible = normalized.filter { it == LibraryModule.ALBUM_SHELF || it !in hidden }
         _settings.value = _settings.value.copy(libraryModules = visible, libraryModuleOrder = normalized)
         prefs.edit().putString(KEY_LIBRARY_MODULES, visible.joinToString(",") { it.key })
-            .putString(KEY_LIBRARY_MODULE_ORDER, normalized.joinToString(",") { it.key })
-            .putBoolean(KEY_LIBRARY_ALBUM_SHELF_MIGRATED, true).apply()
+            .putString(KEY_LIBRARY_MODULE_ORDER, normalized.joinToString(",") { it.key }).apply()
     }
 
     fun setHomeLayout(order: List<HomeModule>, hidden: Set<HomeModule>) {

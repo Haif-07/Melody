@@ -37,6 +37,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -255,8 +256,9 @@ import moe.melody.music.ui.screens.PlaybackSettingsScreen
 import moe.melody.music.ui.screens.SettingsScreen
 import moe.melody.music.ui.screens.ProfileScreen
 import moe.melody.music.ui.screens.AlbumShelfScreen
-import moe.melody.music.ui.utils.AlbumShelfSystemBarsEffect
-import moe.melody.music.ui.utils.albumShelfRestoreOrientation
+import moe.melody.music.ui.utils.AlbumShelfFrameEffect
+import moe.melody.music.ui.utils.AlbumShelfWindowEffect
+import moe.melody.music.ui.utils.rememberAlbumShelfOrientationSession
 import moe.melody.music.ui.screens.WallpaperScreen
 import moe.melody.music.ui.theme.HyperTheme
 import moe.melody.music.ui.utils.BottomDockInset
@@ -657,7 +659,12 @@ fun MelodyApp() {
     val containerRoutes = remember { mutableMapOf<Pair<NavKey, MusicContainerKey>, MusicRoute>() }
     val containerPreviewCovers = remember { mutableMapOf<NavKey, String>() }
 
-    val route = navBackStack.lastOrNull() as? MusicRoute
+    // The fullscreen shelf owns the window without replacing the source page.
+    // Keep that page available for the system's outgoing portrait frame.
+    var albumShelfRoute by remember { mutableStateOf<MusicRoute.AlbumShelf?>(null) }
+    var albumShelfClosing by remember { mutableStateOf(false) }
+    val pageRoute = navBackStack.lastOrNull() as? MusicRoute
+    val route = albumShelfRoute ?: pageRoute
     val statusBarAppearance = remember { StatusBarAppearanceState() }
     val activeStatusBarOwner by remember(navBackStack, playerState, searchOverlayProgress) {
         derivedStateOf {
@@ -679,40 +686,8 @@ fun MelodyApp() {
     LaunchedEffect(albumShelfOpen) {
         if (!albumShelfOpen) albumShelfExpandedKey = null
     }
-    AlbumShelfSystemBarsEffect(active = albumShelfOpen)
-    val orientationRestoration = remember { mutableStateOf<Job?>(null) }
-    DisposableEffect(context, albumShelfOpen) {
-        val activity = context as? Activity
-        val previousOrientation = activity?.requestedOrientation
-        val previousRotation = activity?.display?.rotation ?: android.view.Surface.ROTATION_0
-        val rotationLocked = android.provider.Settings.System.getInt(context.contentResolver,
-            android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 0
-        if (albumShelfOpen) {
-            orientationRestoration.value?.cancel()
-            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-        onDispose {
-            if (albumShelfOpen && previousOrientation != null) {
-                // Some devices update the user's locked rotation when an app forces
-                // landscape. First rotate back, then release our temporary override.
-                val stillLocked = android.provider.Settings.System.getInt(context.contentResolver,
-                    android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 0
-                val restore = albumShelfRestoreOrientation(previousOrientation, previousRotation, rotationLocked && stillLocked)
-                activity.requestedOrientation = restore
-                if (restore != previousOrientation) orientationRestoration.value = scope.launch {
-                    for (attempt in 0 until 15) {
-                        if (activity.isDestroyed || activity.requestedOrientation != restore) return@launch
-                        if (activity.display?.rotation == previousRotation) break
-                        delay(100)
-                    }
-                    delay(100)
-                    if (!activity.isDestroyed && activity.requestedOrientation == restore) {
-                        activity.requestedOrientation = previousOrientation
-                    }
-                }
-            }
-        }
-    }
+    val albumShelfOrientation = rememberAlbumShelfOrientationSession(albumShelfRoute?.navId, albumShelfClosing)
+    val albumShelfOriginLandscape = albumShelfOrientation?.originalLandscape == true
     fun stampRoute(target: MusicRoute): MusicRoute = when (target) {
             is MusicRoute.Artist -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.ArtistContent -> target.copy(navId = routeSeq.incrementAndGet())
@@ -788,11 +763,15 @@ fun MelodyApp() {
         containerPreviewCovers.keys.retainAll(retained)
     }
     fun pushRoute(target: MusicRoute) {
+        if (target is MusicRoute.AlbumShelf && albumShelfRoute != null) return
         // The source and destination must share the exact key, including this visit's navId.
         val bound = target.containerDestination()?.let { containerRoutes[navBackStack.last() to it.bindingKey] }
         val stamped = bound ?: stampRoute(target)
         AnimationBooster.elevated()
-        navBackStack.add(stamped)
+        if (stamped is MusicRoute.AlbumShelf) {
+            albumShelfClosing = false
+            albumShelfRoute = stamped
+        } else navBackStack.add(stamped)
     }
 
     val navigateFromPlayer: (MusicRoute) -> Unit = { route ->
@@ -802,6 +781,10 @@ fun MelodyApp() {
     fun popRoute() {
         if (albumShelfDetailOpen) {
             albumShelfExpandedKey = null
+            return
+        }
+        if (albumShelfRoute != null) {
+            albumShelfClosing = true
             return
         }
         if (navBackStack.size > 1) {
@@ -815,7 +798,7 @@ fun MelodyApp() {
     val miniPlayerShift by animateDpAsState(
         targetValue = if (wideScreen || homeDockCollapsed) {
             0.dp
-        } else if (route == null && !searchExpanded) 0.dp else MiniPlayerHeight + MiniPlayerToNavBarSpacing,
+        } else if (pageRoute == null && !searchExpanded) 0.dp else MiniPlayerHeight + MiniPlayerToNavBarSpacing,
         animationSpec = tween(durationMillis = 380),
         label = "miniPlayerShift",
     )
@@ -840,8 +823,10 @@ fun MelodyApp() {
     var selectionBar by remember { mutableStateOf<SelectionBarState?>(null) }
     val selectionActive = selectionBar != null
 
-    val homeDockActive = route == null && !searchExpanded && !selectionActive && !wideScreen
-    val dockTracking = homeDockActive && !playerState.isExpanded
+    val pageDockActive = pageRoute == null && !searchExpanded && !selectionActive && !wideScreen
+    val shelfSourceDockActive = remember(albumShelfRoute?.navId) { pageDockActive }
+    val homeDockActive = if (albumShelfOpen) shelfSourceDockActive else pageDockActive
+    val dockTracking = homeDockActive && !albumShelfOpen && !playerState.isExpanded
 
     val dockScrollThreshold = with(LocalDensity.current) { 28.dp.toPx() }
     LaunchedEffect(
@@ -1321,7 +1306,7 @@ fun MelodyApp() {
 
     BackHandler(enabled = selectionActive) { exitSelection() }
 
-    BackHandler(enabled = (!predictiveBack || albumShelfDetailOpen) && navBackStack.size > 1 && !selectionActive) { popRoute() }
+    BackHandler(enabled = (albumShelfOpen || (!predictiveBack && navBackStack.size > 1)) && !selectionActive) { popRoute() }
 
     BackHandler(enabled = searchExpanded && !selectionActive && !playerState.isExpanded) {
         searchExpanded = false
@@ -1391,7 +1376,7 @@ fun MelodyApp() {
             }
         }
 
-        val withinPageBack = selectionActive || searchExpanded || playerState.isExpanded || albumShelfDetailOpen
+        val withinPageBack = selectionActive || searchExpanded || playerState.isExpanded || albumShelfOpen
         val systemNavEventOwner = LocalNavigationEventDispatcherOwner.current
         val navEventOwner = systemNavEventOwner
             ?.takeIf { predictiveBack && !withinPageBack }
@@ -1885,20 +1870,6 @@ fun MelodyApp() {
                             }
                         }
                         }
-                    }
-                }
-            }
-            // Screen rotation supplies the transition into and out of the shelf.
-            entry<MusicRoute.AlbumShelf>(transition = NavTransitions.None) { current ->
-                NavPage { pageBackdrop ->
-                    CompositionLocalProvider(
-                        LocalRailContentInset provides { 0.dp },
-                        LocalRailObstructionStart provides { null },
-                    ) {
-                    AlbumShelfScreen(expandedKey = albumShelfExpandedKey,
-                        onExpandedChange = { albumShelfExpandedKey = it },
-                        initialAlbumKey = current.initialAlbumKey,
-                        onPlay = { list, index -> playList(list, index, preferFirstSource = true) })
                     }
                 }
             }
@@ -2650,7 +2621,7 @@ fun MelodyApp() {
             }
         }
 
-        if (wideScreen && !albumShelfOpen) {
+        if (wideScreen) {
             RailSlot(
                 selectedTab = selectedTab,
                 onTabSelected = { index ->
@@ -2694,7 +2665,7 @@ fun MelodyApp() {
                 (dockNavCollapsedWidth + dockGap - dockSearchSlot) / 2 * dockBarShrink
 
             AnimatedVisibility(
-                visible = !selectionActive && !albumShelfOpen && route !is MusicRoute.Wallpaper && route !is MusicRoute.CheckUpdate,
+                visible = !selectionActive && pageRoute !is MusicRoute.Wallpaper && pageRoute !is MusicRoute.CheckUpdate,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(220)),
                 exit = if (albumShelfOpen) ExitTransition.None
@@ -2748,10 +2719,10 @@ fun MelodyApp() {
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedVisibility(
-                    visible = route == null && !selectionActive && !searchExpanded && !wideScreen,
+                    visible = pageRoute == null && !selectionActive && !searchExpanded && !wideScreen,
 
-                    enter = slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 2 } +
-                        fadeIn(tween(220)),
+                    enter = if (albumShelfOpen) EnterTransition.None
+                        else slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(220)),
                     exit = if (albumShelfOpen) ExitTransition.None
                         else slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 } +
                             fadeOut(tween(160)),
@@ -3322,6 +3293,40 @@ fun MelodyApp() {
                 if (current != null) openMore(current, null, "删除歌曲", fromPlayer = true)
             },
         )
+
+        if (route is MusicRoute.AlbumShelf) key(route.navId) {
+            CompositionLocalProvider(
+                LocalStatusBarOwner provides route,
+                LocalRailContentInset provides { 0.dp },
+                LocalRailObstructionStart provides { null },
+            ) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val landscape = maxWidth > maxHeight
+                    AlbumShelfWindowEffect(immersive = landscape)
+                    AlbumShelfFrameEffect(enabled = albumShelfClosing &&
+                        (landscape == albumShelfOriginLandscape || albumShelfOrientation?.returnsToOriginalLayout != true)) {
+                        albumShelfRoute = null
+                        albumShelfClosing = false
+                    }
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        // Use this frame's measured bounds, so the first landscape
+                        // render already contains the complete shelf and background.
+                        alpha = if (landscape) 1f else 0f
+                    }) {
+                        AlbumShelfScreen(
+                            expandedKey = albumShelfExpandedKey,
+                            onExpandedChange = { albumShelfExpandedKey = it },
+                            initialAlbumKey = route.initialAlbumKey,
+                            onPlay = { list, index -> playList(list, index, preferFirstSource = true) },
+                        )
+                    }
+                }
+                // Cancel a pending landscape request as soon as the user returns.
+                AlbumShelfFrameEffect(enabled = !albumShelfClosing) {
+                    albumShelfOrientation?.enterLandscape()
+                }
+            }
+        }
     }
     }
 }

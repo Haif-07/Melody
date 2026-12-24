@@ -192,8 +192,7 @@ private fun ProfilePage(tab: ProfileTab, today: LocalDate, stats: ListeningStats
                     ProfileSnapshot(current)
                 }
                 ProfileTab.STATISTICS -> {
-                    val current = ListeningStatsStore.readPeriod(span.start, span.end, trackLimit = Int.MAX_VALUE,
-                        includeGenres = true)
+                    val current = ListeningStatsStore.readPeriod(span.start, span.end, trackLimit = Int.MAX_VALUE)
                     val previous = run {
                         val prior = profileSpan(range, periodOffset - 1, today)
                         ListeningStatsStore.readPeriodTotals(prior.start, minOf(prior.end,
@@ -275,7 +274,7 @@ private fun ProfilePage(tab: ProfileTab, today: LocalDate, stats: ListeningStats
                         }
                     }
                     item(key = "taste", contentType = "taste") {
-                        Box(Modifier.padding(bottom = 14.dp)) { ProfileTasteCard(data.current, active && currentPage) }
+                        Box(Modifier.padding(bottom = 14.dp)) { ProfileTasteCard(data.current) }
                     }
                 }
                 ProfileTab.REPORT -> {

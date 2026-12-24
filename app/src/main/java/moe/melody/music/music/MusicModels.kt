@@ -166,7 +166,7 @@ enum class LibraryModule(val key: String, val title: String) {
     CLOUD_SONGS("cloud_songs", "云端歌曲");
 
     companion object {
-        val DEFAULTS = listOf(ALBUM_SHELF, PLAYLISTS, FOLLOWED_ARTISTS)
+        val DEFAULTS = listOf(ALBUM_SHELF, PLAYLISTS, FOLLOWED_ARTISTS, LOCAL_SONGS)
 
         fun ordered(modules: List<LibraryModule>): List<LibraryModule> =
             modules.distinct() + entries.filterNot { it in modules }

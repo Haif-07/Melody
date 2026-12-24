@@ -1,7 +1,12 @@
 package moe.melody.music.ui.screens
 
 import android.content.Intent
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -101,10 +106,16 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Install
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Playlist
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -134,6 +145,9 @@ fun SourceSettingsScreen(
     var mutating by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    var jsImporting by remember { mutableStateOf(false) }
+    val addAnchor = rememberGlassPopupAnchor()
+    var addExpanded by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var pendingDeleteIds by remember { mutableStateOf(emptySet<String>()) }
     var undoRemoved by remember { mutableStateOf(emptyList<MusicFreePlugin>()) }
@@ -148,7 +162,45 @@ fun SourceSettingsScreen(
     val moreAnchor = rememberGlassPopupAnchor()
     var moreExpanded by remember { mutableStateOf(false) }
     val testing = progress?.running == true
-    val busy = testing || importing || mutating
+    val busy = testing || importing || jsImporting || mutating
+    val jsImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (busy) { toast("请等待当前操作完成"); return@rememberLauncherForActivityResult }
+        scope.launch {
+            jsImporting = true
+            val tally = ImportTally()
+            try {
+                for (uri in uris.distinct()) {
+                    try {
+                        val (fileName, text) = withContext(Dispatchers.IO) {
+                            val name = sourceFileName(context, uri)
+                            val code = context.contentResolver.openInputStream(uri)
+                                ?.bufferedReader()
+                                ?.use { it.readText() }
+                                ?: throw IllegalStateException("无法读取该文件")
+                            name to code
+                        }
+                        val handled = withContext(Dispatchers.IO) {
+                            parseAndInstallRepository(text, "", tally,
+                                fallbackName = pluginNameFromUrl(fileName))
+                        }
+                        if (!handled) tally.fail()
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        tally.fail()
+                        if (error is IllegalStateException) toast(error.message ?: "未找到可用音源")
+                    }
+                }
+                if (tally.installed > 0) {
+                    StreamApi.invalidateAutoOrder()
+                    MusicFreeRuntime.reloadAll()
+                }
+                toast(if (tally.installed > 0) "已导入 ${tally.installed} 个音源" +
+                    if (tally.failed > 0) "，${tally.failed} 个导入失败" else ""
+                    else "未找到可用音源")
+            } finally { jsImporting = false }
+        }
+    }
     val orderedPlugins = remember(plugins) { plugins.sortedBy { it.order } }
     val visiblePlugins = remember(orderedPlugins, selecting, filter, enabledFilter, hostFilter, sort) {
         if (selecting) orderedPlugins else filterSources(orderedPlugins, "", filter, enabledFilter, hostFilter, sort)
@@ -257,8 +309,12 @@ fun SourceSettingsScreen(
         },
         endAction = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBarSlotGlassButton(onClick = { if (busy) toast("请等待当前操作完成") else showImport = true }) {
-                    TopBarIcon(MiuixIcons.Symbol.Add, "添加音源", tint = scheme.onSurface)
+                TopBarSlotGlassButton(
+                    onClick = { if (busy) toast("请等待当前操作完成") else addExpanded = true },
+                    modifier = Modifier.glassPopupAnchor(addAnchor, GlassTopAppBarDefaults.ButtonSize / 2, floating = true),
+                ) {
+                    TopBarIcon(MiuixIcons.Symbol.Add, "添加音源",
+                        modifier = Modifier.glassPopupAnchorContent(addAnchor), tint = scheme.onSurface)
                 }
                 TopBarSlotGlassButton(
                     onClick = { moreExpanded = true },
@@ -364,16 +420,35 @@ fun SourceSettingsScreen(
         }
     }
     GlassMenuSectionsPopup(
+        expanded = addExpanded, anchor = addAnchor, backdrop = popupBackdrop,
+        anchorContent = { TopBarIcon(MiuixIcons.Symbol.Add, null) }, onDismiss = { addExpanded = false },
+        sections = listOf(GlassMenuSection(listOf(
+            GlassMenuOption("链接导入", icon = MiuixIcons.Symbol.Link.toImageVector()) {
+                addExpanded = false
+                if (busy) toast("请等待当前操作完成") else showImport = true
+            },
+            GlassMenuOption("JS 文件导入", icon = MiuixIcons.Symbol.Install.toImageVector()) {
+                addExpanded = false
+                if (busy) toast("请等待当前操作完成") else runCatching {
+                    jsImportLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain",
+                        "application/octet-stream", "*/*"))
+                }.onFailure { toast("无法打开文件选择器") }
+            },
+        ))),
+    )
+    LoadingDialog(show = jsImporting, text = "正在导入 JS 音源文件……")
+    GlassMenuSectionsPopup(
         expanded = moreExpanded, anchor = moreAnchor, backdrop = popupBackdrop,
         anchorContent = { TopBarIcon(MiuixIcons.Symbol.More, null) }, onDismiss = { moreExpanded = false },
         sections = listOf(
-            GlassMenuSection(listOf(GlassMenuOption(if (testing) "停止测试" else "测试音源") {
+            GlassMenuSection(listOf(GlassMenuOption(if (testing) "停止测试" else "测试音源",
+                icon = (if (testing) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Refresh).toImageVector()) {
                 if (testing) MusicFreeSourceTester.stop() else requestTest()
             })),
             GlassMenuSection(listOf(
-                GlassMenuOption("歌单偏好") { optionsSection = SourceOptionsSection.PLAYLIST },
-                GlassMenuOption("播放设置") { optionsSection = SourceOptionsSection.PLAYBACK },
-                GlassMenuOption("使用说明") { showHelp = true },
+                GlassMenuOption("歌单偏好", icon = MiuixIcons.Symbol.Playlist.toImageVector()) { optionsSection = SourceOptionsSection.PLAYLIST },
+                GlassMenuOption("播放设置", icon = MiuixIcons.Symbol.Settings.toImageVector()) { optionsSection = SourceOptionsSection.PLAYBACK },
+                GlassMenuOption("使用说明", icon = MiuixIcons.Symbol.Info.toImageVector()) { showHelp = true },
             )),
         ),
     )
@@ -830,7 +905,12 @@ private suspend fun importSource(url: String, tally: ImportTally): Boolean {
     return withContext(Dispatchers.IO) { parseAndInstallRepository(body, url, tally) }
 }
 
-private suspend fun parseAndInstallRepository(body: String, srcUrl: String, tally: ImportTally): Boolean {
+private suspend fun parseAndInstallRepository(
+    body: String,
+    srcUrl: String,
+    tally: ImportTally,
+    fallbackName: String = "",
+): Boolean {
     val text = body.trim()
     if (text.isEmpty()) return false
     if (text.startsWith("<")) return false
@@ -855,9 +935,19 @@ private suspend fun parseAndInstallRepository(body: String, srcUrl: String, tall
     val static = MusicFreeRuntime.parseMeta(text)
     val meta = if (static.name.isBlank()) MusicFreeRuntime.probeMeta(text) else static
     val name = meta?.name?.trim().orEmpty()
+        .ifBlank { fallbackName }
         .ifBlank { pluginNameFromUrl(srcUrl) }
         .ifBlank { "自定义音源" }
-    if (MusicFreePluginStore.install("repo_plugin", text, srcUrl, displayName = name, meta = meta) != null) {
+    val sourceUrl = srcUrl.ifBlank { meta?.srcUrl.orEmpty() }
+    if (MusicFreePluginStore.install(
+            "repo_plugin",
+            text,
+            sourceUrl,
+            displayName = name,
+            meta = meta,
+            seed = sourceUrl.ifBlank { fallbackName },
+        ) != null
+    ) {
         tally.pass()
     } else {
         tally.fail()
@@ -866,6 +956,23 @@ private suspend fun parseAndInstallRepository(body: String, srcUrl: String, tall
 }
 
 private val SourceUrlSeparator = Regex("\\s+")
+
+private fun sourceFileName(context: Context, uri: Uri): String {
+    val queried = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+    return queried?.trim().orEmpty().ifBlank {
+        uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
+    }
+}
 
 private fun pluginNameFromUrl(url: String): String {
     val path = url.substringBefore('#').substringBefore('?').trimEnd('/')
