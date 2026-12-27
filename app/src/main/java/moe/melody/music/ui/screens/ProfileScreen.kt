@@ -81,7 +81,8 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 private enum class ProfileTab(val title: String) { CALENDAR("日历"), STATISTICS("统计"), REPORT("报告") }
 private enum class ProfileRange(val title: String) { WEEK("周"), MONTH("月"), YEAR("年") }
 private data class ProfileSnapshot(val current: ListeningPeriod, val previous: ListeningTotals? = null,
-    val range: ProfileRange = ProfileRange.WEEK, val offset: Int = 0, val title: String = "")
+    val range: ProfileRange = ProfileRange.WEEK, val offset: Int = 0, val title: String = "",
+    val report: ProfileReportPeriod? = null)
 private data class ProfileSpan(val start: LocalDate, val end: LocalDate, val title: String)
 
 private fun profileSpan(mode: ProfileRange, offset: Int, today: LocalDate): ProfileSpan {
@@ -165,6 +166,7 @@ private fun ProfilePage(tab: ProfileTab, today: LocalDate, stats: ListeningStats
     active: Boolean, currentPage: Boolean, onPlaySong: (Song) -> Unit, onOpenAlbum: (Song) -> Unit,
     onOpenArtist: (String, Song?) -> Unit, onDay: (LocalDate) -> Unit) {
     var monthOffset by rememberSaveable { mutableIntStateOf(0) }
+    var reportType by rememberSaveable { mutableStateOf(ProfileReportType.MONTHLY) }
     var range by rememberSaveable { mutableStateOf(ProfileRange.WEEK) }
     var periodOffset by rememberSaveable { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
@@ -173,11 +175,12 @@ private fun ProfilePage(tab: ProfileTab, today: LocalDate, stats: ListeningStats
     var snapshot by remember { mutableStateOf<ProfileSnapshot?>(null) }
     var failed by remember { mutableStateOf(false) }
     val month = YearMonth.from(today).plusMonths(monthOffset.toLong())
+    val reportPeriod = ProfileReportPeriod(reportType, month)
     val span = profileSpan(range, periodOffset, today)
     val key = when (tab) {
         ProfileTab.CALENDAR -> "calendar:$month:$today"
         ProfileTab.STATISTICS -> "stats:${span.start}:${span.end}:$range"
-        ProfileTab.REPORT -> "report:$month"
+        ProfileTab.REPORT -> "report:$reportPeriod:$today"
     }
     val loadActive = active && currentPage
     // Pager precomposition prepares layout only; it must not query every
@@ -200,8 +203,8 @@ private fun ProfilePage(tab: ProfileTab, today: LocalDate, stats: ListeningStats
                     }
                     ProfileSnapshot(current, previous, range = range, offset = periodOffset, title = span.title)
                 }
-                ProfileTab.REPORT -> ProfileSnapshot(ListeningStatsStore.readPeriod(month.atDay(1), minOf(month.atEndOfMonth(), today),
-                    includeAlbums = true, includeNightEvent = true))
+                ProfileTab.REPORT -> ProfileSnapshot(ListeningStatsStore.readPeriod(reportPeriod.start, reportPeriod.end(today),
+                    includeAlbums = true, includeNightEvent = true), report = reportPeriod)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }
@@ -278,12 +281,16 @@ private fun ProfilePage(tab: ProfileTab, today: LocalDate, stats: ListeningStats
                     }
                 }
                 ProfileTab.REPORT -> {
-                    item(key = "monthly-report", contentType = "monthly-report") {
-                        ProfileMonthlyReport(data.current, YearMonth.from(data.current.start), active && currentPage,
+                    item(key = "listening-report", contentType = "listening-report") {
+                        ProfileListeningReport(data.current, data.report ?: reportPeriod, active && currentPage,
+                            today = today, backdrop = backdrop,
+                            firstYear = minOf(month.year, stats.allDays.minOfOrNull { it.date.year } ?: today.year),
                             showOverview = true, showAlbums = true,
                             onPlaySong = onPlaySong, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist,
-                            canNext = YearMonth.from(data.current.start) < YearMonth.from(today),
-                            onPrevious = { monthOffset-- }, onNext = { monthOffset++ })
+                            onSwitchPeriod = { reportType = reportType.other() },
+                            onSelectMonth = { selected ->
+                                monthOffset = ChronoUnit.MONTHS.between(YearMonth.from(today), selected).toInt()
+                            })
                     }
                 }
             }

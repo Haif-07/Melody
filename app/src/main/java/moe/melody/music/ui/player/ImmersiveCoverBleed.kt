@@ -10,7 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -31,6 +32,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ImmersiveCoverBleed(
     bitmap: ImageBitmap?,
+    referenceBounds: () -> Rect,
     bounds: () -> Rect,
     alpha: () -> Float,
     modifier: Modifier = Modifier,
@@ -44,6 +46,7 @@ internal fun ImmersiveCoverBleed(
 
     val density = LocalDensity.current
     val blurPx = with(density) { BleedBlurRadius.toPx() }
+    val blur = remember(blurPx) { BlurEffect(blurPx, blurPx, TileMode.Clamp) }
 
     Box(
         modifier = modifier
@@ -52,58 +55,69 @@ internal fun ImmersiveCoverBleed(
             .height(BleedBandHeight)
             .graphicsLayer {
                 val rect = bounds()
+                val reference = referenceBounds()
                 val a = alpha()
-
+                val sx = rect.width / reference.width.coerceAtLeast(1f)
+                val sy = rect.height / reference.height.coerceAtLeast(1f)
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = sx
+                scaleY = sy
+                translationX = rect.center.x - reference.center.x * sx
                 translationY = rect.bottom - rect.height * ImmersiveCoverFeather * BleedAnchor
                 this.alpha = a * contentFade.value * 0.32f
                 compositingStrategy = CompositingStrategy.Offscreen
 
-                renderEffect = if (a * contentFade.value > 0.002f) {
-                    BlurEffect(blurPx, blurPx, TileMode.Clamp)
-                } else {
-                    null
-                }
+                renderEffect = blur
             }
-            .drawBehind {
-                if (alpha() * contentFade.value <= 0.002f) return@drawBehind
-                val rect = bounds()
-                val featherStart = rect.height * ImmersiveCoverFeather
-                val top = rect.bottom - featherStart * BleedAnchor
+            .drawWithCache {
+                val imageSize = IntSize(image.width, image.height)
                 val band = size.height.coerceAtLeast(1f)
+                var maskHeight = Float.NaN
+                var mask: Brush? = null
+                onDrawBehind {
+                    // Draw at the page's resting size. Expansion transforms the cached blurred layer.
+                    val rect = referenceBounds()
+                    val featherStart = rect.height * ImmersiveCoverFeather
+                    val top = rect.bottom - featherStart * BleedAnchor
 
-                val scale = max(rect.width / image.width, rect.height / image.height)
-                val drawWidth = image.width * scale
-                val drawHeight = image.height * scale
-                drawImage(
-                    image = image,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(image.width, image.height),
-                    dstOffset = IntOffset(
-                        (rect.center.x - drawWidth / 2f).roundToInt(),
-                        (rect.center.y - drawHeight / 2f - top).roundToInt(),
-                    ),
-                    dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
-                    filterQuality = FilterQuality.Low,
-                )
+                    val scale = max(rect.width / image.width, rect.height / image.height)
+                    val drawWidth = image.width * scale
+                    val drawHeight = image.height * scale
+                    drawImage(
+                        image = image,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = imageSize,
+                        dstOffset = IntOffset(
+                            (rect.center.x - drawWidth / 2f).roundToInt(),
+                            (rect.center.y - drawHeight / 2f - top).roundToInt(),
+                        ),
+                        dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
+                        filterQuality = FilterQuality.Low,
+                    )
 
-                val fadeInEnd = (featherStart * (BleedAnchor - 1f)).coerceAtLeast(1f)
-                // Finish at the cover's lower edge so its colours do not wash over the controls.
-                val skirt = featherStart.coerceAtLeast(1f)
-                val stops = Array(TailStopCount) { index ->
-                    val t = index / (TailStopCount - 1f)
-                    val y = t * band
-                    val rise = smoothstep((y / fadeInEnd).coerceIn(0f, 1f))
-                    val fall = if (y <= fadeInEnd) {
-                        0f
-                    } else {
-                        smoothstep(((y - fadeInEnd) / skirt).coerceIn(0f, 1f))
+                    if (maskHeight != rect.height) {
+                        val fadeInEnd = (featherStart * (BleedAnchor - 1f)).coerceAtLeast(1f)
+                        // Finish at the cover's lower edge so its colours do not wash over the controls.
+                        val skirt = featherStart.coerceAtLeast(1f)
+                        val stops = Array(TailStopCount) { index ->
+                            val t = index / (TailStopCount - 1f)
+                            val y = t * band
+                            val rise = smoothstep((y / fadeInEnd).coerceIn(0f, 1f))
+                            val fall = if (y <= fadeInEnd) {
+                                0f
+                            } else {
+                                smoothstep(((y - fadeInEnd) / skirt).coerceIn(0f, 1f))
+                            }
+                            t to Color.Black.copy(alpha = (rise * (1f - fall)).coerceIn(0f, 1f))
+                        }
+                        mask = Brush.verticalGradient(*stops, endY = band)
+                        maskHeight = rect.height
                     }
-                    t to Color.Black.copy(alpha = (rise * (1f - fall)).coerceIn(0f, 1f))
+                    drawRect(
+                        brush = checkNotNull(mask),
+                        blendMode = BlendMode.DstIn,
+                    )
                 }
-                drawRect(
-                    brush = Brush.verticalGradient(*stops),
-                    blendMode = BlendMode.DstIn,
-                )
             },
     )
 }

@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -63,13 +62,13 @@ internal class ProfileReportShareState(private val layer: GraphicsLayer, backgro
 }
 
 @Composable
-internal fun rememberProfileReportShare(month: YearMonth, active: Boolean,
+internal fun rememberProfileReportShare(report: ProfileReportPeriod, active: Boolean,
     warmArtwork: suspend () -> Unit): ProfileReportShareState {
     val context = LocalContext.current
     val layer = rememberGraphicsLayer()
     val background = MiuixTheme.colorScheme.surface
     val foreground = MiuixTheme.colorScheme.onSurface
-    val state = remember(month, layer, background) { ProfileReportShareState(layer, background) }
+    val state = remember(report, layer, background) { ProfileReportShareState(layer, background) }
     val currentWarmArtwork by rememberUpdatedState(warmArtwork)
     if (state.sharing) LaunchedEffect(state, active) {
         try {
@@ -77,7 +76,7 @@ internal fun rememberProfileReportShare(month: YearMonth, active: Boolean,
             // Preload on demand and wait for cover fades before recording the complete body.
             currentWarmArtwork()
             delay(400)
-            ReportImageShare.share(context, state.capture(), month, background.toArgb(), foreground.toArgb())
+            ReportImageShare.share(context, state.capture(), report, background.toArgb(), foreground.toArgb())
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             Toast.makeText(context, "报告图片生成失败，请重试", Toast.LENGTH_SHORT).show()

@@ -29,7 +29,7 @@ Melody 是一款开源 Android 音乐播放器，支持本地与 WebDAV 曲库�
 
 ### 专辑曲目
 
-<img src="assets/screenshots/album-details.jpg" width="900" alt="Melody 横屏专辑展开页，左侧展示专辑封面与当前歌曲，右侧展示曲目列表">
+<img src="assets/screenshots/album-details.jpg" width="900" alt="Melody 横屏专辑展开页，左侧展示专辑封面，右侧展示曲目列表">
 
 ### 播放与听歌统计
 
@@ -51,7 +51,7 @@ Melody 是一款开源 Android 音乐播放器，支持本地与 WebDAV 曲库�
 - **沉浸播放**：封面背景、逐字歌词与翻译，支持歌词排版和播放背景设置。
 - **听歌记录**：日历足迹、每日听歌高峰与轨迹、周/月/年统计、歌曲排行和常听艺人。
 - **音源管理**：支持链接与本地 JS 文件导入、音源测试和播放偏好设置。
-- **月度报告**：常听专辑、艺人与歌曲、专辑墙和 PNG 长图分享。
+- **听歌报告**：月度与年度总结，展示常听专辑、艺人与歌曲、专辑墙，支持 PNG 长图分享。左右箭头切换月度与年度，点击报告开头的日期选择月份或年份。
 - **界面自定义**：深浅色主题、动态取色、壁纸和材质，首页与曲库模块可排序、隐藏。
 - **播放控制**：后台播放、系统媒体控制、播放队列、均衡器与设备切换。
 - **电台与下载**：在线电台、后台歌曲下载队列、下载进度通知与失败重试、播放历史。
@@ -66,7 +66,7 @@ Melody 是一款开源 Android 音乐播放器，支持本地与 WebDAV 曲库�
 
 ## 开发与构建
 
-项目使用 JDK 21、Android SDK 37.2 和 Gradle Wrapper。默认版本为 3.0.1（86）。
+项目使用 JDK 21、Android SDK 37.2 和 Gradle Wrapper。默认版本为 3.1（87）。
 
 发布包使用 `signing/melody-release.jks`，通过 `MELODY_KEYSTORE_PASSWORD`、`MELODY_KEY_PASSWORD` 和 `MELODY_KEY_ALIAS` 配置签名，或在本地提供 `signing/release.properties`。签名资料不提交到仓库。
 
@@ -78,6 +78,14 @@ Melody 是一款开源 Android 音乐播放器，支持本地与 WebDAV 曲库�
 
 `third_party/miuix-nav` 包含项目使用的 Android 导航源码与局部渲染修复，来源、修改说明和 Apache-2.0 许可证保留在该目录中。
 
+横竖屏专辑架共用基于 Classipod 源码移植的 CoverFlow，保留其透视、缩放、倒影比例和切换动效，并按窗口调整封面大小、居中位置与间距。竖屏保留原有圆角和打开专辑详情的容器展开动画；随机选中的初始专辑位于展示列表中间。正面封面轻微遮住相邻封面，后续侧面专辑的间距略微增加，滑动切换专辑时提供轻微震动反馈。
+
+横屏背景采用封面实际上下边缘颜色的连续渐变，展开时保持封面位置，右侧展示五行曲目，首行与末行文字分别对齐封面上下边缘。当前曲目的文字与播放状态图标固定采用与专辑主色相关的浅色，配合同色系深色边缘提高可读性，颜色不随列表位置变化；播放时图标动态变化。原始源码、修改说明及 BSD-4-Clause 许可证保留在 `third_party/classipod`，许可证与来源说明同时随 APK 分发。
+
+两侧封面的显示范围随屏幕宽度调整。横屏封面采用轻微圆角，展开专辑后隐藏倒影，封面下方不再显示专辑名与歌手信息。
+
+This product includes software developed by Aditya R.
+
 ## 项目来源与许可
 
 Melody fork 自 [misaka10902/Megurine](https://github.com/misaka10902/Megurine)（寻音），在上游基础上独立维护。感谢原作者及贡献者。
@@ -86,6 +94,7 @@ Melody fork 自 [misaka10902/Megurine](https://github.com/misaka10902/Megurine)�
 
 ## 致谢
 
+- [Classipod](https://github.com/adeeteya/Classipod) — 横竖屏专辑架的 CoverFlow 实现。
 - [Compose Miuix](https://github.com/compose-miuix-ui/miuix) — 界面组件与材质基础。
 - [AndroidX Media3](https://developer.android.com/media/media3) — 音频播放与媒体会话框架。
 - [OkHttp](https://github.com/square/okhttp) — 网络请求框架。

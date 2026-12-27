@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.FileProvider
 import java.io.File
-import java.time.YearMonth
+import moe.melody.music.ui.screens.ProfileReportPeriod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 
 /** Writes an opaque report image to private cache; only the chosen recipient gets read access. */
 internal object ReportImageShare {
-    suspend fun share(context: Context, image: ImageBitmap, month: YearMonth,
+    suspend fun share(context: Context, image: ImageBitmap, report: ProfileReportPeriod,
         background: Int, foreground: Int) {
         val captured = image.asAndroidBitmap()
         try {
@@ -58,7 +58,7 @@ internal object ReportImageShare {
                     val now = System.currentTimeMillis()
                     directory.listFiles()?.filter { it.lastModified() < now - 48 * 60 * 60 * 1000L }
                         ?.forEach { it.delete() }
-                    val file = File.createTempFile("melody-report-$month-", ".png", directory)
+                    val file = File.createTempFile("melody-report-${report.fileKey}-", ".png", directory)
                     try {
                         file.outputStream().use { check(rendered.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                         ensureActive()
@@ -75,11 +75,11 @@ internal object ReportImageShare {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "${month.year}年${month.monthValue}月听歌报告")
-                clipData = ClipData.newRawUri("月度听歌报告", uri)
+                putExtra(Intent.EXTRA_SUBJECT, report.subject)
+                clipData = ClipData.newRawUri(report.subject, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "分享月度报告"))
+            context.startActivity(Intent.createChooser(intent, report.shareTitle))
         } finally {
             // This bitmap belongs to the one-shot capture, never to CoverLoader's cache.
             captured.recycle()

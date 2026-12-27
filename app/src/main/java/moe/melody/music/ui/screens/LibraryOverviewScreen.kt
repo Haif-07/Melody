@@ -186,17 +186,23 @@ fun LibraryOverviewScreen(
     val profileFollowedArtists = remember(followedArtists) {
         followedArtists.asReversed().take(15)
     }
-    val shelfAlbums = remember(savedAlbums) { savedAlbums.asReversed() }
-    var initialShelfAlbumKey by rememberSaveable { mutableStateOf(shelfAlbums.randomOrNull()?.key) }
+    val sourceShelfAlbums = remember(savedAlbums) { savedAlbums.asReversed() }
+    var initialShelfAlbumKey by rememberSaveable { mutableStateOf(sourceShelfAlbums.randomOrNull()?.key) }
+    var shelfEntry by rememberSaveable { mutableIntStateOf(0) }
     var shelfEntered by remember { mutableStateOf(false) }
     var focusedShelfAlbumKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(inView, shelfAlbums.isEmpty()) {
-        if (inView && shelfAlbums.isNotEmpty()) {
-            if (shelfEntered || shelfAlbums.none { it.key == initialShelfAlbumKey }) {
-                initialShelfAlbumKey = shelfAlbums.random().key
+    LaunchedEffect(inView, sourceShelfAlbums.isEmpty()) {
+        if (inView && sourceShelfAlbums.isNotEmpty()) {
+            if (shelfEntered || sourceShelfAlbums.none { it.key == initialShelfAlbumKey }) {
+                initialShelfAlbumKey = sourceShelfAlbums.random().key
             }
+            shelfEntry++
+            focusedShelfAlbumKey = initialShelfAlbumKey
             shelfEntered = true
         }
+    }
+    val shelfAlbums = remember(sourceShelfAlbums, initialShelfAlbumKey) {
+        centeredShelfAlbums(sourceShelfAlbums, initialShelfAlbumKey)
     }
 
     val titlePad = SectionTitleHorizontalPadding
@@ -266,13 +272,15 @@ fun LibraryOverviewScreen(
                                     CardInfoSection(icon = MiuixIcons.Symbol.MyServices.toImageVector(),
                                         title = "还没有收藏专辑", subtitle = "在专辑详情页点击收藏，专辑就会出现在这里")
                                 }
-                            } else if (initialShelfAlbumKey != null) LibraryAlbumShelf(
-                                albums = shelfAlbums, onOpen = onOpenAlbum,
-                                contentStartInset = contentStartInset, contentEndInset = contentEndInset,
-                                active = active,
-                                onFocusedAlbumChange = { focusedShelfAlbumKey = it.key },
-                                initialAlbumKey = initialShelfAlbumKey,
-                            )
+                            } else if (initialShelfAlbumKey != null) key(shelfEntry) {
+                                LibraryAlbumShelf(
+                                    albums = shelfAlbums, onOpen = onOpenAlbum,
+                                    contentStartInset = contentStartInset, contentEndInset = contentEndInset,
+                                    active = active,
+                                    onFocusedAlbumChange = { focusedShelfAlbumKey = it.key },
+                                    initialAlbumKey = initialShelfAlbumKey,
+                                )
+                            }
                         }
                         LibraryModule.RECENT -> {
                             ProfilePlaylistsHeading(title = "最近播放", startPadding = titleStart, endPadding = titleEnd,

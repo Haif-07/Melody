@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -318,7 +319,7 @@ internal fun PlaylistCard(
     onClick: () -> Unit,
     onLongPress: (() -> Unit)?,
     dragModifier: Modifier = Modifier,
-    coverAspectRatio: Float = 3f / 2f,
+    coverAspectRatio: Float = 1f,
 ) {
     val scheme = MiuixTheme.colorScheme
     val cover = remember(playlist.cover, playlist.songs) {
@@ -367,6 +368,7 @@ internal fun PlaylistCard(
                             .aspectRatio(coverAspectRatio),
                         corner = PlaylistCoverCorner,
                         maxSize = CoverSize.MEDIUM.decode,
+                        contentScale = ContentScale.Fit,
                     )
                 } else {
                     PlaylistCoverPlaceholder(corner = PlaylistCoverCorner, aspectRatio = coverAspectRatio)

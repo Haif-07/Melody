@@ -26,6 +26,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -50,8 +52,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.YearMonth
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -79,6 +82,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
@@ -88,12 +92,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private val ReportBlue = Color(0xFF278BEA)
 
 @Composable
-internal fun ProfileMonthlyReport(period: ListeningPeriod, month: YearMonth, active: Boolean,
-    showOverview: Boolean, showAlbums: Boolean, canNext: Boolean,
-    onPrevious: () -> Unit, onNext: () -> Unit, onPlaySong: (Song) -> Unit,
+internal fun ProfileListeningReport(period: ListeningPeriod, report: ProfileReportPeriod, active: Boolean,
+    today: LocalDate, firstYear: Int, backdrop: Backdrop,
+    showOverview: Boolean, showAlbums: Boolean,
+    onSwitchPeriod: () -> Unit, onSelectMonth: (YearMonth) -> Unit, onPlaySong: (Song) -> Unit,
     onOpenAlbum: (Song) -> Unit, onOpenArtist: (String, Song?) -> Unit) {
-    val postersState = remember(month) { LazyListState() }
-    val share = rememberProfileReportShare(month, active) {
+    val postersState = remember(report) { LazyListState() }
+    var showPeriodDialog by remember(report) { mutableStateOf(false) }
+    val share = rememberProfileReportShare(report, active) {
         warmReportArtwork(period, postersState.firstVisibleItemIndex)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -101,15 +107,15 @@ internal fun ProfileMonthlyReport(period: ListeningPeriod, month: YearMonth, act
             insideMargin = PaddingValues(20.dp)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPrevious, enabled = !share.sharing, backgroundColor = Color.Transparent, minWidth = 44.dp, minHeight = 44.dp) {
-                        Icon(MiuixIcons.Symbol.ChevronBackward.toImageVector(), "上个月", Modifier.size(20.dp))
+                    IconButton(onClick = onSwitchPeriod, enabled = active && !share.sharing, backgroundColor = Color.Transparent, minWidth = 44.dp, minHeight = 44.dp) {
+                        Icon(MiuixIcons.Symbol.ChevronBackward.toImageVector(), "切换到${report.type.other().title}", Modifier.size(20.dp))
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text("月度总结", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text(report.type.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    IconButton(onClick = onNext, enabled = canNext && !share.sharing, backgroundColor = Color.Transparent,
+                    IconButton(onClick = onSwitchPeriod, enabled = active && !share.sharing, backgroundColor = Color.Transparent,
                         minWidth = 44.dp, minHeight = 44.dp) {
-                        Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), "下个月", Modifier.size(20.dp))
+                        Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), "切换到${report.type.other().title}", Modifier.size(20.dp))
                     }
                 }
                 // Record the whole measured report body, excluding navigation and share controls.
@@ -118,8 +124,12 @@ internal fun ProfileMonthlyReport(period: ListeningPeriod, month: YearMonth, act
                         val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         val strong = SpanStyle(color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         Text(buildAnnotatedString {
-                            withStyle(SpanStyle(color = ReportBlue, background = ReportBlue.copy(alpha = 0.12f),
-                                fontWeight = FontWeight.Bold)) { append("${month.year} 年 ${month.monthValue} 月") }
+                            withLink(LinkAnnotation.Clickable("report-period", linkInteractionListener = {
+                                if (active && !share.sharing) showPeriodDialog = true
+                            })) {
+                                withStyle(SpanStyle(color = ReportBlue, background = ReportBlue.copy(alpha = 0.12f),
+                                    fontWeight = FontWeight.Bold)) { append(report.opening) }
+                            }
                             append("，你把 ")
                             withStyle(strong) { append(reportHours(period.durationMs)) }
                             append(" 留给音乐，\n共 ")
@@ -128,10 +138,10 @@ internal fun ProfileMonthlyReport(period: ListeningPeriod, month: YearMonth, act
                             withStyle(strong) { append("${period.listeningDays}") }
                             append(" 天。")
                         }, fontSize = 21.sp, lineHeight = 34.sp, color = muted)
-                        ReportDailyBars(period, month)
+                        ReportListeningBars(period, report)
                     }
                     if (period.durationMs == 0L) {
-                        Text("这个月还没有听歌记录。\n播放喜欢的音乐，留下新的音乐记忆。", fontSize = 15.sp,
+                        Text("${report.durationPhrase}还没有听歌记录。\n播放喜欢的音乐，留下新的音乐记忆。", fontSize = 15.sp,
                             lineHeight = 25.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     } else if (showAlbums) {
                         Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -140,10 +150,10 @@ internal fun ProfileMonthlyReport(period: ListeningPeriod, month: YearMonth, act
                                     if (album.song.album.isBlank() || album.song.album == "未知专辑") onPlaySong(album.song)
                                     else onOpenAlbum(album.song)
                                 }
-                                ReportAlbumSentence(album, index + 1, active, open)
+                                ReportAlbumSentence(album, index + 1, report, active, open)
                             }
                             ReportArtistSentence(period, active, onOpenArtist)
-                            ReportSongSentence(period, active, onPlaySong)
+                            ReportSongSentence(period, report, active, onPlaySong)
                             ReportLateNightSentence(period, active, onPlaySong)
                         }
                         ReportAlbumPosters(period.topAlbums, active, postersState, !share.sharing, onPlaySong)
@@ -158,6 +168,9 @@ internal fun ProfileMonthlyReport(period: ListeningPeriod, month: YearMonth, act
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
     }
+    if (showPeriodDialog) ProfileReportPeriodDialog(report, today, firstYear, backdrop,
+        onSelect = { onSelectMonth(it); showPeriodDialog = false },
+        onDismiss = { showPeriodDialog = false })
 }
 
 private suspend fun warmReportArtwork(period: ListeningPeriod, posterPage: Int) {
@@ -207,7 +220,8 @@ private fun reportArtworkColor(song: Song?, active: Boolean): Color {
 }
 
 @Composable
-private fun ReportAlbumSentence(album: ListeningAlbum, rank: Int, active: Boolean, onOpen: () -> Unit) {
+private fun ReportAlbumSentence(album: ListeningAlbum, rank: Int, report: ProfileReportPeriod,
+    active: Boolean, onOpen: () -> Unit) {
     val background = reportArtworkColor(album.song, active)
     val nameColor = if (background.luminance() < 0.40f) Color.White else Color(0xFF252525)
     val strong = SpanStyle(color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
@@ -228,7 +242,7 @@ private fun ReportAlbumSentence(album: ListeningAlbum, rank: Int, active: Boolea
         withLink(LinkAnnotation.Clickable("report-album-$rank", linkInteractionListener = { onOpen() })) {
             withStyle(SpanStyle(color = nameColor, background = background, fontWeight = FontWeight.SemiBold)) { append(name) }
         }
-        append(if (rank == 1) "，这个月累计聆听 " else "，听了 ")
+        append(if (rank == 1) "，${report.durationPhrase}累计聆听 " else "，听了 ")
         withStyle(strong) { append(reportHours(album.durationMs)) }
         append("。")
     }, fontSize = 20.sp, lineHeight = 34.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, inlineContent = inline)
@@ -281,7 +295,8 @@ private fun ReportArtistSentence(period: ListeningPeriod, active: Boolean, onOpe
 }
 
 @Composable
-private fun ReportSongSentence(period: ListeningPeriod, active: Boolean, onOpen: (Song) -> Unit) {
+private fun ReportSongSentence(period: ListeningPeriod, report: ProfileReportPeriod,
+    active: Boolean, onOpen: (Song) -> Unit) {
     val track = period.topTracks.maxWithOrNull(compareBy<ListeningTrack> { it.plays }.thenBy { it.durationMs }) ?: return
     val song = track.song
     val background = reportArtworkColor(song, active)
@@ -301,7 +316,7 @@ private fun ReportSongSentence(period: ListeningPeriod, active: Boolean, onOpen:
                 append(song.name)
             }
         }
-        append("，这个月听了 ")
+        append("，${report.durationPhrase}听了 ")
         withStyle(SpanStyle(color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)) {
             append("${track.plays} 次")
         }
@@ -310,14 +325,20 @@ private fun ReportSongSentence(period: ListeningPeriod, active: Boolean, onOpen:
 }
 
 @Composable
-private fun ReportDailyBars(period: ListeningPeriod, month: YearMonth) {
-    val values = remember(period.days, month) {
-        val days = period.days.associateBy { it.date }
-        (1..month.lengthOfMonth()).map { days[month.atDay(it)]?.durationMs ?: 0L }
+private fun ReportListeningBars(period: ListeningPeriod, report: ProfileReportPeriod) {
+    val values = remember(period.days, report) {
+        if (report.yearly) {
+            val months = period.days.groupBy { it.date.monthValue }
+            (1..12).map { months[it]?.sumOf { day -> day.durationMs } ?: 0L }
+        } else {
+            val days = period.days.associateBy { it.date }
+            (1..report.month.lengthOfMonth()).map { days[report.month.atDay(it)]?.durationMs ?: 0L }
+        }
     }
     val muted = ReportBlue.copy(alpha = 0.10f)
     Canvas(Modifier.fillMaxWidth().height(40.dp).semantics {
-        contentDescription = "${month.monthValue}月每日听歌时长分布，共${period.listeningDays}天有记录"
+        contentDescription = if (report.yearly) "${report.month.year}年每月听歌时长分布，共${period.listeningDays}天有记录"
+            else "${report.month.monthValue}月每日听歌时长分布，共${period.listeningDays}天有记录"
     }) {
         val slot = size.width / values.size
         val width = slot * 0.62f

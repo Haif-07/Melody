@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -20,13 +21,13 @@ import kotlin.math.sin
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun AlbumShelfPlayingIcon(playing: Boolean) {
+internal fun AlbumShelfPlayingIcon(playing: Boolean, color: Color = MiuixTheme.colorScheme.onSurface,
+                                  outline: Color = Color.Transparent) {
     val phase = if (playing) rememberInfiniteTransition(label = "albumPlaying").animateFloat(
         initialValue = 0f, targetValue = (PI * 2).toFloat(),
         animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
         label = "albumPlayingBars",
     ) else null
-    val color = MiuixTheme.colorScheme.primary
     Canvas(Modifier.size(22.dp, 18.dp).semantics {
         contentDescription = if (playing) "正在播放" else "已暂停"
     }) {
@@ -36,6 +37,12 @@ internal fun AlbumShelfPlayingIcon(playing: Boolean) {
             val fraction = if (progress == null) 0.35f else
                 0.25f + 0.70f * (sin(progress + index * 1.3f) + 1f) * 0.5f
             val height = size.height * fraction
+            if (outline.alpha > 0f) {
+                val edge = 0.5.dp.toPx()
+                drawRoundRect(outline,
+                    Offset(width * (0.5f + index * 2f) - edge, size.height - height - edge),
+                    Size(width + edge * 2f, height + edge * 2f), CornerRadius(width * 0.5f + edge))
+            }
             drawRoundRect(color, Offset(width * (0.5f + index * 2f), size.height - height),
                 Size(width, height), CornerRadius(width * 0.5f))
         }

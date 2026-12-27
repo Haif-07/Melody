@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,25 +23,28 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.max
@@ -132,6 +134,7 @@ fun HyperPlayerLayer(
 
         val glassVisible by remember { derivedStateOf { sheet.progress < PlayerSheetSpec.HandoffEnd } }
         val shadowVisible by remember { derivedStateOf { sheet.progress < 0.01f } }
+        val miniContentVisible by remember { derivedStateOf { sheet.progress < PlayerSheetSpec.MiniContentEnd } }
         val artworkAreaReady by remember(fullCover) {
             derivedStateOf {
                 val lyricsPageCollapsing = sheet.isCollapsing &&
@@ -151,9 +154,7 @@ fun HyperPlayerLayer(
         val deviceCornerPx = if (rememberUsesScreenCorners()) screenCornerPx else 0f
 
         fun cornerPx(): Float {
-            val p = sheet.progress.coerceIn(0f, 1f)
-            if (p >= ScreenCornerCutoff) return 0f
-            return lerpF(barCornerPx, deviceCornerPx, p)
+            return playerContainerCorner(sheet.progress, barCornerPx, deviceCornerPx)
         }
 
         CompositionLocalProvider(
@@ -162,55 +163,40 @@ fun HyperPlayerLayer(
         ) {
             Box(Modifier.fillMaxSize()) {
                 if (glassVisible) {
-                    val rect = sheet.containerRect(sheet.progress.coerceIn(0f, 1f))
-                    val corner = with(density) { cornerPx().toDp() }
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-                            .size(
-                                with(density) { rect.width.coerceAtLeast(1f).toDp() },
-                                with(density) { rect.height.coerceAtLeast(1f).toDp() },
-                            )
-                            .then(if (shadowVisible) Modifier.floatingBarShadow() else Modifier)
-                            .clip(RoundedCornerShape(corner))
-                            .floatingBarGlass(
-                                backdrop = glassBackdrop,
-                                shape = GlassShape(
-                                    CornerSize(corner),
-                                    CornerSize(corner),
-                                    CornerSize(corner),
-                                    CornerSize(corner),
-
-                                    smoothing = 0f,
-                                ),
-                                enabled = advancedMaterial,
-                            ),
+                    PlayerGlassContainer(
+                        sheet = sheet,
+                        barCornerPx = barCornerPx,
+                        deviceCornerPx = deviceCornerPx,
+                        backdrop = glassBackdrop,
+                        advancedMaterial = advancedMaterial,
+                        shadowVisible = shadowVisible,
                     )
                 }
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawWithContent {
-                            val rect = sheet.containerRect(sheet.progress.coerceIn(0f, 1f))
-                            val radius = cornerPx()
-                            clipPath(
-                                Path().apply {
-                                    addRoundRect(
-                                        RoundRect(
-                                            left = rect.left,
-                                            top = rect.top,
-                                            right = rect.right,
-                                            bottom = rect.bottom,
-                                            topLeftCornerRadius = CornerRadius(min(radius, rect.width / 2f)),
-                                            topRightCornerRadius = CornerRadius(min(radius, rect.width / 2f)),
-                                            bottomRightCornerRadius = CornerRadius(min(radius, rect.width / 2f)),
-                                            bottomLeftCornerRadius = CornerRadius(min(radius, rect.width / 2f)),
-                                        )
+                        .drawWithCache {
+                            val path = Path()
+                            onDrawWithContent {
+                                val rect = sheet.containerRect(sheet.progress.coerceIn(0f, 1f))
+                                val radius = CornerRadius(min(cornerPx(), rect.width / 2f))
+                                path.rewind()
+                                path.addRoundRect(
+                                    RoundRect(
+                                        left = rect.left,
+                                        top = rect.top,
+                                        right = rect.right,
+                                        bottom = rect.bottom,
+                                        topLeftCornerRadius = radius,
+                                        topRightCornerRadius = radius,
+                                        bottomRightCornerRadius = radius,
+                                        bottomLeftCornerRadius = radius,
                                     )
-                                },
-                            ) {
-                                this@drawWithContent.drawContent()
+                                )
+                                clipPath(path) {
+                                    this@onDrawWithContent.drawContent()
+                                }
                             }
                         }
                         .graphicsLayer {
@@ -238,7 +224,7 @@ fun HyperPlayerLayer(
                     )
                 }
 
-                if (sheet.progress < PlayerSheetSpec.MiniContentEnd) {
+                if (miniContentVisible) {
                     MiniPlayerBarContent(
                         state = state,
                         barHeight = barHeight,
@@ -274,6 +260,48 @@ fun HyperPlayerLayer(
             }
         }
     }
+}
+
+private fun playerContainerCorner(progress: Float, barCornerPx: Float, deviceCornerPx: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    return if (p >= ScreenCornerCutoff) 0f else lerpF(barCornerPx, deviceCornerPx, p)
+}
+
+@Composable
+private fun PlayerGlassContainer(
+    sheet: PlayerSheetState,
+    barCornerPx: Float,
+    deviceCornerPx: Float,
+    backdrop: Backdrop?,
+    advancedMaterial: Boolean,
+    shadowVisible: Boolean,
+) {
+    // Keep animated glass-shape updates in this leaf instead of the full player layer.
+    val density = LocalDensity.current
+    val corner = with(density) {
+        playerContainerCorner(sheet.progress, barCornerPx, deviceCornerPx).toDp()
+    }
+    val shape = remember(corner) {
+        val radius = CornerSize(corner)
+        GlassShape(radius, radius, radius, radius, smoothing = 0f)
+    }
+    Box(
+        Modifier
+            .offset {
+                val rect = sheet.containerRect(sheet.progress.coerceIn(0f, 1f))
+                IntOffset(rect.left.roundToInt(), rect.top.roundToInt())
+            }
+            .layout { measurable, _ ->
+                val rect = sheet.containerRect(sheet.progress.coerceIn(0f, 1f))
+                val width = rect.width.roundToInt().coerceAtLeast(1)
+                val height = rect.height.roundToInt().coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { placeable.place(0, 0) }
+            }
+            .then(if (shadowVisible) Modifier.floatingBarShadow() else Modifier)
+            .clip(RoundedCornerShape(corner))
+            .floatingBarGlass(backdrop = backdrop, shape = shape, enabled = advancedMaterial),
+    )
 }
 
 @Composable
@@ -361,71 +389,93 @@ private fun FlyingArtwork(
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                if (feather) compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .drawBehind {
-                val f = frame() ?: return@drawBehind
-                val radius = f.corner.coerceIn(0f, min(f.width, f.height) / 2f)
-                val path = Path().apply {
-                    addRoundRect(
+            .drawWithCache {
+                val path = Path()
+                val imageSize = IntSize(bitmap.width, bitmap.height)
+                val referenceSize = IntSize(
+                    bitmap.width,
+                    (bitmap.width * bar.height / bar.width).roundToInt().coerceAtLeast(1),
+                )
+                val crop = max(referenceSize.width.toFloat() / bitmap.width,
+                    referenceSize.height.toFloat() / bitmap.height)
+                val drawWidth = bitmap.width * crop
+                val drawHeight = bitmap.height * crop
+                val imageOffset = IntOffset(
+                    ((referenceSize.width - drawWidth) / 2f).roundToInt(),
+                    ((referenceSize.height - drawHeight) / 2f).roundToInt(),
+                )
+                val drawSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt())
+                val imageLayer = obtainGraphicsLayer()
+                val featherLayer = obtainGraphicsLayer().apply {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                var cachedAngle = Float.NaN
+                var cachedAmount = Float.NaN
+                onDrawBehind {
+                    val f = frame() ?: return@onDrawBehind
+                    val radius = f.corner.coerceIn(0f, min(f.width, f.height) / 2f)
+                    val rect = Rect(f.left, f.top, f.left + f.width, f.top + f.height)
+                    path.rewind()
+                    path.addRoundRect(
                         RoundRect(
-                            left = f.left,
-                            top = f.top,
-                            right = f.left + f.width,
-                            bottom = f.top + f.height,
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
                             topLeftCornerRadius = CornerRadius(radius),
                             topRightCornerRadius = CornerRadius(radius),
                             bottomRightCornerRadius = CornerRadius(radius),
                             bottomLeftCornerRadius = CornerRadius(radius),
                         )
                     )
-                }
 
-                val crop = max(f.width / bitmap.width, f.height / bitmap.height)
-                val drawWidth = bitmap.width * crop
-                val drawHeight = bitmap.height * crop
-
-                val angle = if (spin) CoverSpinClock.angle else 0f
-                clipPath(path) {
-                    rotate(degrees = angle, pivot = Offset(f.left + f.width / 2f, f.top + f.height / 2f)) {
-                        drawImage(
-                            image = bitmap,
-                            srcOffset = IntOffset.Zero,
-                            srcSize = IntSize(bitmap.width, bitmap.height),
-                            dstOffset = IntOffset(
-                                (f.left + f.width / 2f - drawWidth / 2f).roundToInt(),
-                                (f.top + f.height / 2f - drawHeight / 2f).roundToInt(),
-                            ),
-                            dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
-                            filterQuality = FilterQuality.High,
-                        )
-                    }
-                }
-
-                if (feather) {
-                    val p = sheet.progress.coerceIn(0f, 1f)
-                    val amount = ImmersiveCoverFeather * smoothstep(((p - 0.08f) / 0.24f).coerceIn(0f, 1f))
-                    if (amount > 0.001f) {
-                        if (!textureMode) {
-                            drawRect(
-                                color = Color.Black.copy(alpha = 0.08f * amount / ImmersiveCoverFeather),
-                                topLeft = Offset(f.left, f.top),
-                                size = Size(f.width, f.height),
-                                blendMode = BlendMode.SrcAtop,
-                            )
+                    val angle = if (spin) CoverSpinClock.angle else 0f
+                    val imageChanged = cachedAngle != angle
+                    if (imageChanged) {
+                        imageLayer.record(density = this@drawWithCache, size = referenceSize) {
+                            rotate(angle) {
+                                drawImage(
+                                    image = bitmap,
+                                    srcOffset = IntOffset.Zero,
+                                    srcSize = imageSize,
+                                    dstOffset = imageOffset,
+                                    dstSize = drawSize,
+                                    filterQuality = FilterQuality.Low,
+                                )
+                            }
                         }
-                        drawRect(
-                            brush = immersiveFeatherBrush(
-                                amount,
-                                startY = f.top,
-                                endY = f.top + f.height,
-                                featherTop = !textureMode,
-                            ),
-                            topLeft = Offset(f.left, f.top),
-                            size = Size(f.width, f.height),
-                            blendMode = BlendMode.DstIn,
-                        )
+                        cachedAngle = angle
+                    }
+                    val p = sheet.progress.coerceIn(0f, 1f)
+                    val amount = if (feather) {
+                        ImmersiveCoverFeather * smoothstep(((p - 0.08f) / 0.24f).coerceIn(0f, 1f))
+                    } else 0f
+                    val masked = amount > 0.001f
+                    // Flight bounds only transform these fixed-size layers. Once feathering settles,
+                    // the image and its DstIn mask no longer need to be recorded on each frame.
+                    if (masked && (cachedAmount != amount || imageChanged)) {
+                        val brush = immersiveFeatherBrush(amount,
+                            endY = referenceSize.height.toFloat(), featherTop = !textureMode)
+                        featherLayer.record(density = this@drawWithCache, size = referenceSize) {
+                            drawLayer(imageLayer)
+                            if (!textureMode) {
+                                drawRect(
+                                    color = Color.Black.copy(alpha = 0.08f * amount / ImmersiveCoverFeather),
+                                    blendMode = BlendMode.SrcAtop,
+                                )
+                            }
+                            drawRect(brush = brush, blendMode = BlendMode.DstIn)
+                        }
+                        cachedAmount = amount
+                    }
+                    clipPath(path) {
+                        withTransform({
+                            translate(f.left, f.top)
+                            scale(f.width / referenceSize.width,
+                                f.height / referenceSize.height, pivot = Offset.Zero)
+                        }) {
+                            drawLayer(if (masked) featherLayer else imageLayer)
+                        }
                     }
                 }
             },

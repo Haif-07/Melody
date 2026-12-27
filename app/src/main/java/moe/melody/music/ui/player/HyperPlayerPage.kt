@@ -173,14 +173,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 
 internal object PlayerPagePalette {
-    var lightMode by mutableStateOf(false)
-        private set
-
-    fun setLight(value: Boolean) {
-        if (lightMode != value) lightMode = value
-    }
-
-    val primary: Color get() = if (lightMode) Color(0xFF15151A) else Color.White
+    val primary: Color = Color.White
     val secondary: Color get() = primary.copy(alpha = 0.66f)
     val controlDim: Color get() = primary.copy(alpha = 0.78f)
 }
@@ -421,13 +414,6 @@ fun HyperPlayerPageContent(
                 !radioActive && (isLandscape || isTablet || state.sheet.pageProgress >= 0.5f)
             }
         }
-        val lightControls = when {
-            lyricsForeground -> false
-            textureMode -> ((texturePalette?.texture?.surface ?: texturePalette?.edgeBottom)
-                ?.luminance() ?: 0f) > 0.36f
-            else -> false
-        }
-        SideEffect { PlayerPagePalette.setLight(lightControls) }
         val lightSystemBars = when {
             lyricsForeground -> false
             textureMode -> (texturePalette?.edgeTop?.luminance() ?: 0f) > 0.179f
@@ -914,6 +900,7 @@ private fun ImmersivePortraitPlayerUi(
 
     val sheet = state.sheet
     val density = LocalDensity.current
+    val sharedArtwork = LocalSharedArtwork.current
 
     val titleAlpha by playerChromeAlpha(chromeVisible)
 
@@ -1073,6 +1060,7 @@ private fun ImmersivePortraitPlayerUi(
         ) {
             ImmersiveCoverBleed(
                 bitmap = coverBitmap,
+                referenceBounds = { immersiveArtworkTarget(lyricProgress, 0f).first },
                 bounds = {
                     val p = sheet.progress.coerceIn(0f, 1f)
                     val pageRect = immersiveArtworkTarget(
@@ -1200,6 +1188,7 @@ private fun ImmersivePortraitPlayerUi(
                     .align(Alignment.TopCenter)
                     .requiredSize(coverSide)
                     .graphicsLayer {
+                        alpha = if (sharedArtwork) 0f else 1f
                         val p = lyricProgress.coerceIn(0f, 1f)
                         val s = lerpF(1f, thumbSizePx / coverSidePx, p).coerceAtLeast(0.0001f)
                         scaleX = s
@@ -1219,21 +1208,27 @@ private fun ImmersivePortraitPlayerUi(
                         compositingStrategy = CompositingStrategy.Offscreen
                     }
 
-                    .drawWithContent {
-                        drawContent()
-
-                        if (!textureMode) {
-                            drawRect(
-                                color = Color.Black.copy(alpha = 0.08f * (1f - lyricsFadeOf())),
-                                blendMode = BlendMode.SrcAtop,
-                            )
-                        }
-                        val feather = ImmersiveCoverFeather * (1f - lyricsFadeOf())
-                        if (feather > 0.001f) {
-                            drawRect(
-                                brush = immersiveFeatherBrush(feather, featherTop = !textureMode),
-                                blendMode = BlendMode.DstIn,
-                            )
+                    .drawWithCache {
+                        var cachedFeather = Float.NaN
+                        var cachedMask: Brush? = null
+                        onDrawWithContent {
+                            // The flight layer owns the cover during expansion; keep only its layout here.
+                            if (sharedArtwork) return@onDrawWithContent
+                            drawContent()
+                            if (!textureMode) {
+                                drawRect(
+                                    color = Color.Black.copy(alpha = 0.08f * (1f - lyricsFadeOf())),
+                                    blendMode = BlendMode.SrcAtop,
+                                )
+                            }
+                            val feather = ImmersiveCoverFeather * (1f - lyricsFadeOf())
+                            if (feather > 0.001f) {
+                                if (cachedFeather != feather) {
+                                    cachedMask = immersiveFeatherBrush(feather, featherTop = !textureMode)
+                                    cachedFeather = feather
+                                }
+                                drawRect(brush = checkNotNull(cachedMask), blendMode = BlendMode.DstIn)
+                            }
                         }
                     },
                 contentAlignment = Alignment.TopCenter,
@@ -2646,7 +2641,7 @@ private fun HyperProgressBar(
             content = PageTextPrimary,
             track = trackColor,
             fallback = fallbackColor,
-            glow = !PlayerPagePalette.lightMode,
+            glow = true,
         )
     }
 }
