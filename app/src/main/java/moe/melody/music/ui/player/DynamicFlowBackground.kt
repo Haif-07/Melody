@@ -80,7 +80,6 @@ internal class DynamicFlowBackgroundState {
     private val shaderMatrix = Matrix()
     private var frameViewportSize = IntSize.Zero
     private var frameDensityDpi = 0
-    private var viewportRenderer: ((IntSize, Int) -> Bitmap)? = null
     internal var elapsedMillis: Long = 0L
     internal var frameRevision by mutableIntStateOf(0)
         private set
@@ -116,23 +115,6 @@ internal class DynamicFlowBackgroundState {
         frameDensityDpi = densityDpi
         currentPaint = shaderPaint(frame).apply { alpha = 0 }
         frameRevision += 1
-    }
-
-    internal fun setViewportRenderer(renderer: (IntSize, Int) -> Bitmap) {
-        viewportRenderer = renderer
-    }
-
-    internal fun prepareViewport(size: IntSize, densityDpi: Int) {
-        if (size.width <= 0 || size.height <= 0 ||
-            size == frameViewportSize && densityDpi == frameDensityDpi
-        ) return
-        val renderer = viewportRenderer ?: return
-        val alpha = currentPaint?.alpha ?: 255
-
-        displayedFrame = renderer(size, densityDpi)
-        currentPaint = shaderPaint(requireNotNull(displayedFrame)).apply { this.alpha = alpha }
-        frameViewportSize = size
-        frameDensityDpi = densityDpi
     }
 
     internal fun updateTransition(progress: Float) {
@@ -261,7 +243,6 @@ internal fun DynamicFlowBackground(
             viewportSize = renderedSize,
             densityDpi = renderedDensity,
         )
-        state.setViewportRenderer { size, density -> renderAt(size, density, state.displayedFrame) }
         Animatable(0f).animateTo(
             targetValue = 1f,
             animationSpec = tween(
@@ -322,10 +303,7 @@ internal fun DynamicFlowBackground(
     ) {
         ComposeCanvas(modifier = Modifier.fillMaxSize()) {
             state.frameRevision
-            state.prepareViewport(
-                IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                densityDpi,
-            )
+            // Resized frames are rendered by the background coroutine, never from Canvas.draw.
             state.drawTo(drawContext.canvas.nativeCanvas, size.width, size.height)
             drawRect(scrim)
         }

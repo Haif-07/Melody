@@ -21,20 +21,21 @@ import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import moe.melody.music.ui.player.AlbumPaletteExtractor
 import moe.melody.music.ui.player.ImmersiveCoverPaletteExtractor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class AlbumShelfBackgroundColors(val top: Color, val bottom: Color) {
     fun wallAt(y: Float): Color = lerp(
-        lerp(top, Color.Black, 0.22f),
-        lerp(bottom, Color.Black, 0.48f),
+        lerp(top, Color.Black, 0.10f),
+        lerp(bottom, Color.Black, 0.28f),
         shelfSmoothstep(y),
     )
 
     fun glowAt(distance: Float): Color = top.copy(alpha = 0.28f * (1f - shelfSmoothstep(distance)))
 
     fun vignetteAt(x: Float): Color = Color.Black.copy(
-        alpha = 0.26f * shelfSmoothstep(abs(x - 0.5f) * 2f),
+        alpha = 0.16f * shelfSmoothstep(abs(x - 0.5f) * 2f),
     )
 }
 
@@ -59,7 +60,7 @@ internal fun rememberAlbumShelfBackground(image: ImageBitmap?): AlbumShelfBackgr
     return AlbumShelfBackgroundColors(top, bottom)
 }
 
-/** Sample the visible square's actual edges, retaining white and black artwork. */
+/** Select a main colour from the whole visible square, then shape its gradient with the edges. */
 private fun sampleAlbumShelfBackground(image: ImageBitmap): AlbumShelfBackgroundColors? {
     val original = image.asAndroidBitmap()
     val readable = if (original.config == Bitmap.Config.HARDWARE)
@@ -72,13 +73,34 @@ private fun sampleAlbumShelfBackground(image: ImageBitmap): AlbumShelfBackground
         val pixels = IntArray(96 * 96)
         sample.getPixels(pixels, 0, 96, 0, 0, 96, 96)
         ImmersiveCoverPaletteExtractor.fromPixels(pixels, 96, 96)?.let {
-            AlbumShelfBackgroundColors(it.edgeTop, it.edgeBottom)
+            // The shared scorer ignores near-black pixels and balances coverage with saturation.
+            // Use its sampled dominant colour, keeping white and pale colours eligible.
+            val dominant = AlbumPaletteExtractor.paletteOf(sample)?.dominant
+                ?: lerp(it.edgeTop, it.edgeBottom, 0.5f)
+            val subject = shelfSubjectTone(dominant)
+            AlbumShelfBackgroundColors(
+                top = lerp(subject, it.edgeTop, 0.15f),
+                bottom = lerp(subject, it.edgeBottom, 0.25f),
+            )
         }
     } finally {
         if (sample !== square) sample.recycle()
         if (square !== readable) square.recycle()
         if (readable !== original) readable.recycle()
     }
+}
+
+private fun shelfSubjectTone(color: Color): Color {
+    val brightness = color.red * 0.2126f + color.green * 0.7152f + color.blue * 0.0722f
+    if (brightness <= 0.001f || brightness >= 0.22f) return color
+    // Lift a dark sampled colour without changing its channel ratios or forcing saturation.
+    val exposure = (0.22f / brightness).coerceAtMost(2f)
+    return Color(
+        red = (color.red * exposure).coerceAtMost(1f),
+        green = (color.green * exposure).coerceAtMost(1f),
+        blue = (color.blue * exposure).coerceAtMost(1f),
+        alpha = color.alpha,
+    )
 }
 
 @Composable

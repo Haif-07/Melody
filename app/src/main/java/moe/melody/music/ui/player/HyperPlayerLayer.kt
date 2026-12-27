@@ -148,14 +148,11 @@ fun HyperPlayerLayer(
                     sheet.pageArtworkBounds.width > 0f
             }
         }
-        val artwork = if (artworkAreaReady) PlayerArtwork.peek(state.track.coverUrl)?.first else null
+        val artworkUrl by remember(state) { derivedStateOf { state.track.coverUrl } }
+        val artwork = if (artworkAreaReady) PlayerArtwork.peek(artworkUrl)?.first else null
 
         val screenCornerPx = rememberDeviceCornerPx()
         val deviceCornerPx = if (rememberUsesScreenCorners()) screenCornerPx else 0f
-
-        fun cornerPx(): Float {
-            return playerContainerCorner(sheet.progress, barCornerPx, deviceCornerPx)
-        }
 
         CompositionLocalProvider(
             LocalSheetTransform provides transform,
@@ -176,36 +173,7 @@ fun HyperPlayerLayer(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawWithCache {
-                            val path = Path()
-                            onDrawWithContent {
-                                val rect = sheet.containerRect(sheet.progress.coerceIn(0f, 1f))
-                                val radius = CornerRadius(min(cornerPx(), rect.width / 2f))
-                                path.rewind()
-                                path.addRoundRect(
-                                    RoundRect(
-                                        left = rect.left,
-                                        top = rect.top,
-                                        right = rect.right,
-                                        bottom = rect.bottom,
-                                        topLeftCornerRadius = radius,
-                                        topRightCornerRadius = radius,
-                                        bottomRightCornerRadius = radius,
-                                        bottomLeftCornerRadius = radius,
-                                    )
-                                )
-                                clipPath(path) {
-                                    this@onDrawWithContent.drawContent()
-                                }
-                            }
-                        }
-                        .graphicsLayer {
-                            val p = sheet.progress.coerceIn(0f, 1f)
-                            alpha = easeInCubic(
-                                (p - PlayerSheetSpec.ContentAppearStart) /
-                                    (PlayerSheetSpec.ContentAppearEnd - PlayerSheetSpec.ContentAppearStart),
-                            )
-                        }
+                        .playerContainerClip(sheet, barCornerPx, deviceCornerPx, fadeContent = true)
                         .then(
                             if (contentBackdrop != null) {
                                 Modifier.layerBackdrop(contentBackdrop)
@@ -250,6 +218,8 @@ fun HyperPlayerLayer(
                         sheet = sheet,
                         bitmap = artwork,
                         barCorner = barArtworkCornerPx,
+                        containerBarCorner = barCornerPx,
+                        deviceCorner = deviceCornerPx,
 
                         feather = fullCover,
                         textureMode = textureMode,
@@ -265,6 +235,26 @@ fun HyperPlayerLayer(
 private fun playerContainerCorner(progress: Float, barCornerPx: Float, deviceCornerPx: Float): Float {
     val p = progress.coerceIn(0f, 1f)
     return if (p >= ScreenCornerCutoff) 0f else lerpF(barCornerPx, deviceCornerPx, p)
+}
+
+private fun Modifier.playerContainerClip(
+    sheet: PlayerSheetState,
+    barCornerPx: Float,
+    deviceCornerPx: Float,
+    fadeContent: Boolean = false,
+): Modifier = graphicsLayer {
+    val p = sheet.progress.coerceIn(0f, 1f)
+    val rect = sheet.containerRect(p)
+    val radius = playerContainerCorner(p, barCornerPx, deviceCornerPx)
+        .coerceAtMost(min(rect.width, rect.height) / 2f)
+    shape = PlayerContainerShape(rect, radius)
+    clip = p < ScreenCornerCutoff
+    if (fadeContent) {
+        alpha = easeInCubic(
+            (p - PlayerSheetSpec.ContentAppearStart) /
+                (PlayerSheetSpec.ContentAppearEnd - PlayerSheetSpec.ContentAppearStart),
+        )
+    }
 }
 
 @Composable
@@ -343,6 +333,8 @@ private fun FlyingArtwork(
     sheet: PlayerSheetState,
     bitmap: ImageBitmap,
     barCorner: Float,
+    containerBarCorner: Float,
+    deviceCorner: Float,
     feather: Boolean,
     spin: Boolean,
     textureMode: Boolean = false,
@@ -372,7 +364,7 @@ private fun FlyingArtwork(
         } else {
             1f
         }
-        val targetCorner = sheet.pageArtworkCorner.takeIf { it > 0f } ?: barCorner
+        val targetCorner = sheet.pageArtworkCorner.coerceAtLeast(0f)
         val corner = if (anchored) targetCorner else lerpF(barCorner, targetCorner, progress)
         val width = bar.width * scale
         val height = bar.height * scale
@@ -389,6 +381,7 @@ private fun FlyingArtwork(
     Box(
         Modifier
             .fillMaxSize()
+            .playerContainerClip(sheet, containerBarCorner, deviceCorner)
             .drawWithCache {
                 val path = Path()
                 val imageSize = IntSize(bitmap.width, bitmap.height)

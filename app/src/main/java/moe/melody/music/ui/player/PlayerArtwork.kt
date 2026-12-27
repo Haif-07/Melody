@@ -15,6 +15,7 @@ internal object PlayerArtwork {
 
     fun clear() {
         cache.evictAll()
+        PlayerBackdropCache.clear()
     }
 
     fun peek(url: String?): Pair<ImageBitmap, AlbumPalette?>? =
@@ -28,6 +29,7 @@ internal object PlayerArtwork {
                 CoverLoader.load(url, maxSize = CoverSize.LARGE.decode, foreground = true)
             }
         }.getOrNull() ?: return null
+        PlayerBackdropCache.prepare(bitmap)
         val palette = withContext(Dispatchers.Default) {
             runCatching {
                 AlbumPaletteExtractor.paletteOf(bitmap.asAndroidBitmap(), includeImmersive = true)

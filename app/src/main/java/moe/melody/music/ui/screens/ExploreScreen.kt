@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -225,6 +226,7 @@ fun ExploreScreen(
 
     contentStartInset: Dp = 0.dp,
     contentEndInset: Dp = 0.dp,
+    onBackgroundChanged: (Brush?) -> Unit = {},
 ) {
     val scheme = MiuixTheme.colorScheme
     val history by MusicLibrary.history.collectAsState()
@@ -446,26 +448,34 @@ fun ExploreScreen(
     val cardColors = cardGlassColors()
     val pageScrollState = rememberLazyStaggeredGridState()
 
+    val recommendBackground = remember(recommendSongs, recommendCovers, recommendFallback, scheme) {
+        derivedStateOf {
+            if (recommendSongs.isEmpty()) return@derivedStateOf null
+            val position = (recommendPagerState.currentPage + recommendPagerState.currentPageOffsetFraction)
+                .coerceIn(0f, recommendSongs.lastIndex.toFloat())
+            val from = floor(position).toInt()
+            val to = (from + 1).coerceAtMost(recommendSongs.lastIndex)
+            fun colorAt(index: Int): Color = recommendCovers[recommendSongs[index].trackKey]
+                ?.let { recommendColors[it] } ?: recommendFallback
+            val color = lerp(colorAt(from), colorAt(to), position - from)
+            val strength = if (scheme.surface.luminance() > 0.5f) 0.48f else 0.34f
+            Brush.verticalGradient(
+                0f to lerp(scheme.surface, color, strength),
+                0.6f to lerp(scheme.surface, color, strength * 0.78f),
+                1f to lerp(scheme.surface, color, strength * 0.35f),
+            )
+        }
+    }
+    val backgroundChanged by rememberUpdatedState(onBackgroundChanged)
+    LaunchedEffect(recommendBackground) {
+        snapshotFlow { recommendBackground.value }.collect { backgroundChanged(it) }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
-                if (recommendSongs.isNotEmpty()) {
-                    val position = (recommendPagerState.currentPage +
-                        recommendPagerState.currentPageOffsetFraction)
-                        .coerceIn(0f, recommendSongs.lastIndex.toFloat())
-                    val from = floor(position).toInt()
-                    val to = (from + 1).coerceAtMost(recommendSongs.lastIndex)
-                    fun colorAt(index: Int): Color = recommendCovers[recommendSongs[index].trackKey]
-                        ?.let { recommendColors[it] } ?: recommendFallback
-                    val color = lerp(colorAt(from), colorAt(to), position - from)
-                    val strength = if (scheme.surface.luminance() > 0.5f) 0.48f else 0.34f
-                    drawRect(Brush.verticalGradient(
-                        0f to lerp(scheme.surface, color, strength),
-                        0.6f to lerp(scheme.surface, color, strength * 0.78f),
-                        1f to lerp(scheme.surface, color, strength * 0.35f),
-                    ))
-                }
+                recommendBackground.value?.let { drawRect(it) }
             }
 
             .then(scrollBehavior?.let { Modifier.nestedScroll(it.nestedScrollConnection) } ?: Modifier),

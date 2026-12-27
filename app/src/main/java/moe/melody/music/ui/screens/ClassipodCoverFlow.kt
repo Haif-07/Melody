@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,9 +114,6 @@ private const val ClassipodExtraSideSpacing = 0.02f
 private val ClassipodCoverCorner = 3.dp
 internal const val ClassipodReflectionRatio = 0.25f
 
-internal fun classipodLandscapeCoverSize(width: Dp, height: Dp): Dp =
-    minOf(width * 0.3125f, height * (2f / 3f))
-
 /** Rotate only the display order, keeping the chosen album in the middle. */
 internal fun centeredShelfAlbums(albums: List<SavedAlbum>, selectedKey: String?): List<SavedAlbum> {
     val selectedIndex = albums.indexOfFirst { it.key == selectedKey }
@@ -181,9 +179,11 @@ internal fun ClassipodCoverFlow(
     val currentOnOpen by rememberUpdatedState(onOpen)
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
         if (maxWidth <= 0.dp || maxHeight <= 0.dp) return@BoxWithConstraints
-        // Center the front face itself and keep its reflection inside the viewport.
+        // Keep the front face and its caption inside the landscape viewport.
         val coverSize = coverSizeOverride ?: classipodLandscapeCoverSize(maxWidth, maxHeight)
         val reflectionHeight = coverSize * ClassipodReflectionRatio
+        val belowCoverHeight = if (immersive) maxOf(reflectionHeight, albumShelfCaptionHeight())
+            else reflectionHeight
         val viewportWidth = with(density) { maxWidth.toPx() }
         val pageSpacing = (viewportWidth * 0.14f).coerceAtLeast(1f)
         val coverWidth = with(density) { coverSize.toPx().coerceAtLeast(1f) }
@@ -192,7 +192,7 @@ internal fun ClassipodCoverFlow(
         val sideSpacing = layoutWidth * ClassipodSideSpread + coverWidth * ClassipodExtraSideSpacing
         val visibleRange = (ceil((viewportWidth * 0.5f - layoutWidth * ClassipodFrontSpread) /
             sideSpacing).toInt() + 2).coerceAtLeast(3)
-        val expandedOffset = viewportWidth * -0.27f
+        val expandedOffset = viewportWidth * ClassipodExpandedOffsetFraction
         val lastPosition = albums.lastIndex.toFloat()
         val scrollState = rememberScrollableState { delta ->
             val previous = position.floatValue
@@ -347,7 +347,9 @@ internal fun ClassipodCoverFlow(
                     val artwork = rememberClassipodArtwork(cover, active)
                     val expanded = index == expandedIndex
                     // Keep the front face in its original vertical position during expansion.
-                    val centerOffset = if (immersive) reflectionHeight * 0.5f else 0.dp
+                    val centerOffset = if (immersive) {
+                        belowCoverHeight * 0.5f - ClassipodLandscapeCoverLift
+                    } else 0.dp
                     val coverShape = remember(coverCorner) { RoundedCornerShape(coverCorner) }
                     val coverModifier = if (immersive) Modifier else Modifier.musicContainerSource(
                         destination = MusicContainerDestination.Album(
@@ -373,12 +375,24 @@ internal fun ClassipodCoverFlow(
                         NetCover(cover, Modifier.size(coverSize).then(coverModifier), corner = coverCorner,
                             contentDescription = album.name, maxSize = CoverSize.MEDIUM.decode,
                             pinned = true, active = active)
-                        Box(Modifier.fillMaxWidth().height(reflectionHeight)) {
+                        Box(Modifier.fillMaxWidth().height(belowCoverHeight)) {
                             if (!expanded || expansion < 1f) {
                                 ClassipodReflection(artwork, reflectionHeight, coverCorner,
                                     modifier = Modifier.graphicsLayer {
                                         alpha = if (expanded) 1f - expansion else 1f
                                     })
+                            }
+                            if (immersive && (index == center || (expanded && expansion > 0f))) {
+                                AlbumShelfCaption(
+                                    album = album,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(top = AlbumShelfCaptionTopInset, start = 8.dp, end = 8.dp)
+                                        .graphicsLayer {
+                                            val front = (1f - abs(index - position.floatValue) * 2f)
+                                                .coerceIn(0f, 1f)
+                                            alpha = if (expanded) front + (1f - front) * expansion else front
+                                        },
+                                )
                             }
                         }
                     }

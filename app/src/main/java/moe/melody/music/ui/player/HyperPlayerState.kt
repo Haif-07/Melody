@@ -4,7 +4,6 @@ import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -14,6 +13,8 @@ import moe.melody.music.music.PlaybackController
 import moe.melody.music.music.PlaybackUiState
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 data class PlayerTrack(
     val title: String,
@@ -41,7 +42,7 @@ class HyperPlayerState(
     var immersiveMode: Boolean by mutableStateOf(false)
         private set
 
-    var playback: PlaybackUiState by mutableStateOf(PlaybackUiState())
+    var playback: PlaybackUiState by mutableStateOf(PlaybackController.state.value)
 
     var onPickCover: (() -> Unit)? = null
 
@@ -100,12 +101,19 @@ fun rememberHyperPlayerState(): HyperPlayerState {
     val scope = rememberCoroutineScope()
     val state = remember(scope) { HyperPlayerState(scope) }
 
-    val playback by PlaybackController.state.collectAsState()
-    state.playback = playback
-
-    val currentSong = playback.song
-    LaunchedEffect(currentSong?.id) {
-        if (currentSong != null) CoverResolver.warm(currentSong)
+    // Position ticks update player observers without invalidating the whole application shell.
+    LaunchedEffect(state) {
+        var warmedSongId: String? = null
+        var warmJob: Job? = null
+        PlaybackController.state.collect { playback ->
+            state.playback = playback
+            val song = playback.song
+            if (song?.id != warmedSongId) {
+                warmedSongId = song?.id
+                warmJob?.cancel()
+                warmJob = song?.let { launch { CoverResolver.warm(it) } }
+            }
+        }
     }
 
     return state

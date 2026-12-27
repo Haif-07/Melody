@@ -13,16 +13,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -37,20 +34,15 @@ internal fun ImmersiveCoverBleed(
     alpha: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val image = bitmap ?: return
+    val image = rememberPlayerBackdrop(bitmap)?.bleed ?: return
 
     val contentFade = remember(image) { Animatable(0.72f) }
     LaunchedEffect(image) {
         contentFade.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
     }
 
-    val density = LocalDensity.current
-    val blurPx = with(density) { BleedBlurRadius.toPx() }
-    val blur = remember(blurPx) { BlurEffect(blurPx, blurPx, TileMode.Clamp) }
-
     Box(
         modifier = modifier
-
             .fillMaxWidth()
             .height(BleedBandHeight)
             .graphicsLayer {
@@ -66,8 +58,6 @@ internal fun ImmersiveCoverBleed(
                 translationY = rect.bottom - rect.height * ImmersiveCoverFeather * BleedAnchor
                 this.alpha = a * contentFade.value * 0.32f
                 compositingStrategy = CompositingStrategy.Offscreen
-
-                renderEffect = blur
             }
             .drawWithCache {
                 val imageSize = IntSize(image.width, image.height)
@@ -131,8 +121,6 @@ private const val BleedAnchor = 1.35f
 internal fun smoothstep(t: Float): Float = t * t * (3f - 2f * t)
 
 private val BleedBandHeight = 160.dp
-
-private val BleedBlurRadius = 24.dp
 
 internal fun immersiveFeatherBrush(
     feather: Float,

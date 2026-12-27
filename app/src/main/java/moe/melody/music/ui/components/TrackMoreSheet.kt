@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
@@ -122,6 +123,7 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.layout.BottomSheetDefaults
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.SoundWave
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -153,6 +155,8 @@ fun HyperSheet(
     modifier: Modifier = Modifier,
     title: String? = null,
     insideMargin: DpSize = DpSize(12.dp, 0.dp),
+    sheetMaxWidth: Dp = BottomSheetDefaults.maxWidth,
+    outsideMargin: DpSize = DpSize(0.dp, 0.dp),
     followIme: Boolean = false,
 
     immersive: Boolean = false,
@@ -218,7 +222,8 @@ fun HyperSheet(
         cornerRadius = 32.dp,
         material = glassSurfaceMaterial(),
         insideMargin = insideMargin,
-        outsideMargin = DpSize(0.dp, 0.dp),
+        sheetMaxWidth = sheetMaxWidth,
+        outsideMargin = outsideMargin,
 
         defaultWindowInsetsPadding = followIme,
         content = { innerPadding ->
@@ -332,6 +337,7 @@ fun TrackMoreSheet(
     onOpenComments: (Song) -> Unit = {},
     onOpenSourceSwitch: (Song) -> Unit = {},
     backdrop: Backdrop? = null,
+    compactSize: DpSize? = null,
 ) {
     var lastSong by remember { mutableStateOf<Song?>(null) }
     if (song != null) lastSong = song
@@ -354,6 +360,9 @@ fun TrackMoreSheet(
     HyperSheet(
         visible = song != null,
         onDismiss = onDismiss,
+        modifier = compactSize?.let { Modifier.heightIn(max = it.height) } ?: Modifier,
+        sheetMaxWidth = compactSize?.width ?: BottomSheetDefaults.maxWidth,
+        outsideMargin = if (compactSize != null) DpSize(12.dp, 12.dp) else DpSize(0.dp, 0.dp),
         backdrop = backdrop,
         innerScroll = true,
 

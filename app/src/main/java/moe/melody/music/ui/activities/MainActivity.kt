@@ -97,10 +97,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LayerOutsets
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
@@ -117,6 +117,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -209,6 +210,7 @@ import moe.melody.music.ui.player.BottomBarAreaHeight
 import moe.melody.music.ui.player.HyperMiniPlayer
 import moe.melody.music.ui.player.HyperPlayerState
 import moe.melody.music.ui.player.HyperPlayerLayer
+import moe.melody.music.ui.player.playerUnderlayBlur
 import moe.melody.music.ui.player.PlayerArtwork
 import moe.melody.music.ui.player.MiniPlayerHeight
 import moe.melody.music.ui.player.MiniPlayerWidthFraction
@@ -256,6 +258,7 @@ import moe.melody.music.ui.screens.PlaybackSettingsScreen
 import moe.melody.music.ui.screens.SettingsScreen
 import moe.melody.music.ui.screens.ProfileScreen
 import moe.melody.music.ui.screens.AlbumShelfScreen
+import moe.melody.music.ui.screens.albumShelfTrackMoreSize
 import moe.melody.music.ui.utils.AlbumShelfFrameEffect
 import moe.melody.music.ui.utils.AlbumShelfWindowEffect
 import moe.melody.music.ui.utils.rememberAlbumShelfOrientationSession
@@ -771,7 +774,11 @@ fun MelodyApp() {
         if (stamped is MusicRoute.AlbumShelf) {
             albumShelfClosing = false
             albumShelfRoute = stamped
-        } else navBackStack.add(stamped)
+        } else {
+            // Album track menu destinations leave the shelf through its normal closing sequence.
+            if (albumShelfRoute != null) albumShelfClosing = true
+            navBackStack.add(stamped)
+        }
     }
 
     val navigateFromPlayer: (MusicRoute) -> Unit = { route ->
@@ -1134,6 +1141,7 @@ fun MelodyApp() {
     }
 
     val backgroundColor = MiuixTheme.colorScheme.surface
+    val exploreBackground = remember { mutableStateOf<Brush?>(null) }
 
     val wallpaperDisplay by WallpaperManager.displayFlow.collectAsState(
         initial = WallpaperManager.display(),
@@ -1390,8 +1398,13 @@ fun MelodyApp() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = playerState.sheet.progress }
-                .background(MiuixTheme.colorScheme.surface),
+                .drawBehind {
+                    drawRect(backgroundColor)
+                    // Extend the home gradient into the space exposed by the player transition.
+                    if (navBackStack.lastOrNull() == RootRoute && pagerState.currentPage == 0) {
+                        exploreBackground.value?.let { drawRect(it) }
+                    }
+                },
         )
         Box(
             modifier = Modifier
@@ -1407,10 +1420,7 @@ fun MelodyApp() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    val blur = if (advancedMaterial) PlayerPageMaxBlurPx * playerState.sheet.progress else 0f
-                    renderEffect = if (blur > 0.5f) BlurEffect(blur, blur, TileMode.Clamp) else null
-                },
+                .playerUnderlayBlur(playerState.sheet, advancedMaterial, PlayerPageMaxBlurPx),
         ) {
         Box(
             modifier = Modifier
@@ -1747,6 +1757,7 @@ fun MelodyApp() {
                                     scrollBehavior = exploreScrollBehavior,
                                     contentStartInset = contentStartInset,
                                     contentEndInset = cutoutEnd,
+                                    onBackgroundChanged = { exploreBackground.value = it },
                                 )
                             }
 
@@ -2846,6 +2857,12 @@ fun MelodyApp() {
                 song = moreSong,
                 onDismiss = { moreSong = null },
                 backdrop = sheetBackdrop,
+                compactSize = if (albumShelfOpen) {
+                    val windowSize = LocalWindowInfo.current.containerSize
+                    with(LocalDensity.current) {
+                        albumShelfTrackMoreSize(windowSize.width.toDp(), windowSize.height.toDp())
+                    }
+                } else null,
                 showFavoriteOption = !moreFromFavorites,
                 showSleepTimerEntry = moreFromPlayer,
                 onOpenSleepTimer = {
@@ -3318,6 +3335,7 @@ fun MelodyApp() {
                             onExpandedChange = { albumShelfExpandedKey = it },
                             initialAlbumKey = route.initialAlbumKey,
                             onPlay = { list, index -> playList(list, index, preferFirstSource = true) },
+                            onMore = { song -> openMore(song, null, "删除歌曲") },
                         )
                     }
                 }

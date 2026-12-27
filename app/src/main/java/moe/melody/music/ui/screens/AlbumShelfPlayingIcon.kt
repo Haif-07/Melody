@@ -21,8 +21,7 @@ import kotlin.math.sin
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun AlbumShelfPlayingIcon(playing: Boolean, color: Color = MiuixTheme.colorScheme.onSurface,
-                                  outline: Color = Color.Transparent) {
+internal fun AlbumShelfPlayingIcon(playing: Boolean, color: Color = MiuixTheme.colorScheme.onSurface) {
     val phase = if (playing) rememberInfiniteTransition(label = "albumPlaying").animateFloat(
         initialValue = 0f, targetValue = (PI * 2).toFloat(),
         animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
@@ -37,13 +36,7 @@ internal fun AlbumShelfPlayingIcon(playing: Boolean, color: Color = MiuixTheme.c
             val fraction = if (progress == null) 0.35f else
                 0.25f + 0.70f * (sin(progress + index * 1.3f) + 1f) * 0.5f
             val height = size.height * fraction
-            if (outline.alpha > 0f) {
-                val edge = 0.5.dp.toPx()
-                drawRoundRect(outline,
-                    Offset(width * (0.5f + index * 2f) - edge, size.height - height - edge),
-                    Size(width + edge * 2f, height + edge * 2f), CornerRadius(width * 0.5f + edge))
-            }
-            drawRoundRect(color, Offset(width * (0.5f + index * 2f), size.height - height),
+            drawRoundRect(color, Offset(width * (0.5f + index * 2f), (size.height - height) * 0.5f),
                 Size(width, height), CornerRadius(width * 0.5f))
         }
     }

@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -209,6 +210,8 @@ internal const val ChromeFadeMs = 220
 
 private const val FlingVelocityThreshold = 240f
 
+private val ParsedPlayerLyricCache = LruCache<String, List<LyricLine>>(8)
+
 data class PlayerReveal(
     val header: Float = 1f,
     val cover: Float = 1f,
@@ -228,7 +231,11 @@ fun HyperPlayerPageContent(
     val haptic = SilentHapticFeedback
     val context = LocalContext.current
     val radio by ListenMoeController.state.collectAsState()
-    val track = state.track
+    val track by remember(state) { derivedStateOf { state.track } }
+    val playbackSong by remember(state) { derivedStateOf { state.playback.song } }
+    val playbackRadio by remember(state) { derivedStateOf { state.playback.radio } }
+    val playing by remember(state) { derivedStateOf { state.isPlaying } }
+    val trackChangeDirection by remember(state) { derivedStateOf { state.playback.trackChangeDirection } }
     val settings by MusicLibrary.settings.collectAsState()
 
     val playerSafePadding = WindowInsets.systemBarsIgnoringVisibility
@@ -255,29 +262,20 @@ fun HyperPlayerPageContent(
 
     state.onPickCover = { if (state.canPickCover) showCoverPicker = true }
 
-    val radioActive = radio.active || state.playback.radio
-    val lyricSong = state.playback.song
+    val radioActive = radio.active || playbackRadio
+    val lyricSong = playbackSong
 
     val dropEmptyLyricLines = settings.dropEmptyLyricLines
 
     val lyricKey = lyricSong
         ?.let { "${it.id}@${StreamApi.lyricTag(it)}" }
         .orEmpty()
-    val cachedLyrics = remember(lyricKey, radioActive, dropEmptyLyricLines) {
-        val song = lyricSong
-        if (!radioActive && song != null) {
-            StreamApi.cachedLyric(song)?.let {
-                buildLyrics(
-                    it.lyric,
-                    it.translation,
-                    it.roman,
-                    dropEmptyLines = dropEmptyLyricLines,
-                    wordByWord = true,
-                )
-            }
-        } else null
+    val parsedLyricKey = if (!radioActive && lyricKey.isNotEmpty()) {
+        "$lyricKey|$dropEmptyLyricLines"
+    } else ""
+    val cachedLyrics = remember(parsedLyricKey) {
+        if (parsedLyricKey.isEmpty()) null else ParsedPlayerLyricCache.get(parsedLyricKey)
     }
-
     val loadedLyrics = remember { mutableStateOf<List<LyricLine>>(emptyList()) }
     val loadedSongKey = remember { mutableStateOf("") }
 
@@ -298,35 +296,24 @@ fun HyperPlayerPageContent(
             lyricFetching.value = false
             return@LaunchedEffect
         }
-        StreamApi.cachedLyric(song)?.let {
-            loadedLyrics.value = buildLyrics(
-                it.lyric,
-                it.translation,
-                it.roman,
-                dropEmptyLines = dropEmptyLyricLines,
-                wordByWord = true,
-            )
-            loadedSongKey.value = lyricKey
+        ParsedPlayerLyricCache.get(parsedLyricKey)?.let {
+            loadedLyrics.value = it
+            loadedSongKey.value = parsedLyricKey
             lyricFetching.value = false
             return@LaunchedEffect
         }
         lyricFetching.value = true
-        val data = when {
-            song.isLocal -> runCatching {
-                StreamApi.localLyric(song)
-            }.getOrNull()
-            song.isCloud -> runCatching {
-                withContext(Dispatchers.IO) { CloudTags.lyric(context, song.remotePath) }
-            }.getOrNull()
-            else -> runCatching { StreamApi.fullLyric(song) }.getOrNull()
+        val data = withContext(Dispatchers.IO) {
+            StreamApi.cachedLyric(song) ?: when {
+                song.isLocal -> runCatching { StreamApi.localLyric(song) }.getOrNull()
+                song.isCloud -> runCatching { CloudTags.lyric(context, song.remotePath) }.getOrNull()
+                else -> runCatching { StreamApi.fullLyric(song) }.getOrNull()
+            }
         }
 
-        val liveKey = state.playback.song
-            ?.let { "${it.id}@${StreamApi.lyricTag(it)}" }
-            .orEmpty()
-        if (liveKey == lyricKey) {
-            if ((song.isLocal || song.isCloud) && data != null) StreamApi.cacheLyric(song, data)
-            loadedLyrics.value = data?.let {
+        // Cached and newly loaded lyrics use one parse, outside the opening frame's main thread work.
+        val parsed = data?.let {
+            withContext(Dispatchers.Default) {
                 buildLyrics(
                     it.lyric,
                     it.translation,
@@ -334,14 +321,22 @@ fun HyperPlayerPageContent(
                     dropEmptyLines = dropEmptyLyricLines,
                     wordByWord = true,
                 )
-            } ?: emptyList()
-            loadedSongKey.value = lyricKey
+            }
+        }
+        if (parsed != null) ParsedPlayerLyricCache.put(parsedLyricKey, parsed)
+        val liveKey = state.playback.song
+            ?.let { "${it.id}@${StreamApi.lyricTag(it)}" }
+            .orEmpty()
+        if (liveKey == lyricKey) {
+            if ((song.isLocal || song.isCloud) && data != null) StreamApi.cacheLyric(song, data)
+            loadedLyrics.value = parsed ?: emptyList()
+            loadedSongKey.value = parsedLyricKey
             lyricFetching.value = false
         }
     }
 
     val lyricReady = cachedLyrics != null ||
-        (lyricKey.isNotEmpty() && loadedSongKey.value == lyricKey)
+        (parsedLyricKey.isNotEmpty() && loadedSongKey.value == parsedLyricKey)
     val shownLyrics = when {
         cachedLyrics != null -> cachedLyrics
         lyricReady -> loadedLyrics.value
@@ -355,7 +350,9 @@ fun HyperPlayerPageContent(
         if (radioActive) showLyrics = false
     }
 
-    val shownIndex = currentLineIndex(shownLyrics, state.positionMs)
+    val shownIndex by remember(shownLyrics, state) {
+        derivedStateOf { currentLineIndex(shownLyrics, state.positionMs) }
+    }
 
     val chromeVisible = !state.immersiveMode
 
@@ -454,7 +451,7 @@ fun HyperPlayerPageContent(
         }
 
         val coverScale by animateFloatAsState(
-            targetValue = if (state.isPlaying) 1f else if (compact) 0.95f else 0.85f,
+            targetValue = if (playing) 1f else if (compact) 0.95f else 0.85f,
             animationSpec = spring(
                 dampingRatio = 0.6f,
                 stiffness = 200f,
@@ -465,7 +462,7 @@ fun HyperPlayerPageContent(
 
         val coverFlipEnabled = settings.coverFlipAnimation &&
             !(immersiveCoverAllowed && (settings.immersiveCover || textureMode))
-        val coverFlipDirection = state.playback.trackChangeDirection
+        val coverFlipDirection = trackChangeDirection
 
         val trackSwitching = rememberTrackSwitchFreeze(track)
 
@@ -643,7 +640,7 @@ fun HyperPlayerPageContent(
 
         LyricPickerSheet(
             visible = showLyricPicker,
-            song = state.playback.song,
+            song = playbackSong,
             backdrop = null,
             onDismiss = { showLyricPicker = false },
             onPicked = { result ->
@@ -657,12 +654,12 @@ fun HyperPlayerPageContent(
 
         PlaybackSettingsSheet(
             visible = showPlaybackSheet,
-            song = state.playback.song,
+            song = playbackSong,
             onDismiss = { showPlaybackSheet = false },
         )
 
         CoverPickerSheet(
-            song = if (showCoverPicker) state.playback.song else null,
+            song = if (showCoverPicker) playbackSong else null,
             visible = showCoverPicker,
             onDismiss = { showCoverPicker = false },
         )
@@ -901,6 +898,7 @@ private fun ImmersivePortraitPlayerUi(
     val sheet = state.sheet
     val density = LocalDensity.current
     val sharedArtwork = LocalSharedArtwork.current
+    val lyricsVisible by remember { derivedStateOf { lyricProgress > 0.001f } }
 
     val titleAlpha by playerChromeAlpha(chromeVisible)
 
@@ -1083,7 +1081,7 @@ private fun ImmersivePortraitPlayerUi(
                 },
             )
 
-            Column(
+            if (lyricsVisible) Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
