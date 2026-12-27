@@ -21,8 +21,8 @@ android {
         applicationId = "moe.melody.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 87
-        versionName = (findProperty("appVersionName") as String?) ?: "3.1"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 88
+        versionName = (findProperty("appVersionName") as String?) ?: "3.2"
         buildConfigField(
             "boolean",
             "UPDATE_FLOW_TEST",
