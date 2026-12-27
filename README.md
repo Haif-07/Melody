@@ -66,23 +66,15 @@ Melody 是一款开源 Android 音乐播放器，支持本地与 WebDAV 曲库�
 
 ## 开发与构建
 
-项目使用 JDK 21、Android SDK 37.2 和 Gradle Wrapper。默认版本为 3.2（88）。
+构建要求：JDK 21、Android SDK。SDK 与应用版本配置见 [app/build.gradle.kts](app/build.gradle.kts) 和 [gradle.properties](gradle.properties)，Gradle 使用项目 Wrapper。
 
-发布包使用 `signing/melody-release.jks`，通过 `MELODY_KEYSTORE_PASSWORD`、`MELODY_KEY_PASSWORD` 和 `MELODY_KEY_ALIAS` 配置签名，或在本地提供 `signing/release.properties`。签名资料不提交到仓库。
+Release 构建需提供签名配置，默认读取 `signing/release.properties`，密钥默认路径为 `signing/melody-release.jks`。签名材料不纳入版本控制。
 
 ```sh
 ./gradlew :app:assembleRelease
 ```
 
-正式包启用 R8 代码优化与资源裁剪，仅包含 `arm64-v8a`，关闭调试标记和开发测试数据。开发测试开关仅对 Debug 构建生效。
-
-`third_party/miuix-nav` 包含项目使用的 Android 导航源码与局部渲染修复，来源、修改说明和 Apache-2.0 许可证保留在该目录中。
-
-横竖屏专辑架共用基于 Classipod 源码移植的 CoverFlow，保留其透视、缩放、倒影比例和切换动效，并按窗口调整封面大小、居中位置与间距。竖屏保留原有圆角和打开专辑详情的容器展开动画；随机选中的初始专辑位于展示列表中间。正面封面轻微遮住相邻封面，后续侧面专辑的间距略微增加，滑动切换专辑时提供轻微震动反馈。
-
-横屏背景采用封面实际上下边缘颜色的连续渐变，展开时保持封面位置，右侧展示五行曲目，首行与末行文字分别对齐封面上下边缘。当前曲目的文字与播放状态图标固定采用与专辑主色相关的浅色，配合同色系深色边缘提高可读性，颜色不随列表位置变化；播放时图标动态变化。原始源码、修改说明及 BSD-4-Clause 许可证保留在 `third_party/classipod`，许可证与来源说明同时随 APK 分发。
-
-两侧封面的显示范围随屏幕宽度调整。横屏封面采用轻微圆角，展开专辑后隐藏倒影，封面下方不再显示专辑名与歌手信息。
+第三方源码、修改说明与许可证见 `third_party/`。
 
 This product includes software developed by Aditya R.
 
