@@ -177,6 +177,8 @@ internal fun MusicHeroHeader(
     actionIconModifier: Modifier = Modifier,
     selectedActionColor: Color = FavoriteHeartRed,
     loading: Boolean = false,
+    artists: List<String>? = null,
+    onArtistsClick: (() -> Unit)? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
     val titleState = LocalMusicHeroTitleState.current
@@ -236,7 +238,8 @@ internal fun MusicHeroHeader(
                     }, color = scheme.onSurface, fontSize = if (artistMode) 38.sp else 28.sp,
                         fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (subtitle.isNotBlank()) Text(subtitle, color = scheme.onSurfaceSecondary,
+                    if (artists != null) MusicAlbumArtists(artists, onArtistsClick)
+                    else if (subtitle.isNotBlank()) Text(subtitle, color = scheme.onSurfaceSecondary,
                         fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Crossfade(targetState = loading, animationSpec = tween(260), label = "detailSummary",
@@ -280,6 +283,22 @@ internal fun MusicHeroHeader(
         }
         Spacer(Modifier.height(10.dp))
     }
+}
+
+@Composable
+private fun MusicAlbumArtists(artists: List<String>, onClick: (() -> Unit)?) {
+    val scheme = MiuixTheme.colorScheme
+    Text(
+        text = artists.joinToString(" / ").ifBlank { "未知艺人" },
+        modifier = Modifier.width(180.dp).clickable(
+            enabled = artists.isNotEmpty() && onClick != null,
+            interactionSource = remember { MutableInteractionSource() }, indication = null,
+            onClickLabel = "查看全部艺人", onClick = { onClick?.invoke() },
+        ),
+        color = scheme.onSurfaceSecondary, fontSize = 16.sp, lineHeight = 22.sp,
+        fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

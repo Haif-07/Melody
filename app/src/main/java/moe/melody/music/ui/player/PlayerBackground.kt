@@ -35,6 +35,7 @@ internal fun PlayerBackground(
     advancedMaterial: Boolean,
     immersiveCover: Boolean = false,
     textureMode: Boolean = false,
+    textureContentTop: () -> Float = { 0f },
     playing: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -54,7 +55,7 @@ internal fun PlayerBackground(
             label = "playerBgMode",
         ) { mode ->
             if (mode == "texture") {
-                ImmersiveTextureBackground(palette = palette)
+                ImmersiveTextureBackground(palette = palette, contentTop = textureContentTop)
             } else if (mode == "immersive") {
                 ImmersiveCoverBackground(palette = palette)
             } else {

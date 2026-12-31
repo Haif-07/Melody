@@ -23,13 +23,20 @@ data class LibraryArtist(val name: String, val songs: List<Song>) {
 /** Group the supplied file library by its metadata, without online matching. */
 object LibraryCollections {
     private fun known(value: String): String = value.trim().takeUnless {
-        it.isBlank() || it.lowercase(Locale.ROOT) in setOf("未知", "未知专辑", "未知歌手", "未知艺术家", "<unknown>")
+        it.isBlank() || it.lowercase(Locale.ROOT) in setOf("未知", "未知专辑", "未知歌手", "未知艺术家", "未知艺人", "<unknown>")
     }.orEmpty()
 
     private fun normalized(value: String) = value.trim().lowercase(Locale.ROOT)
     private fun folder(song: Song) = song.folderPath.trimEnd('/').ifBlank {
         song.localUri.substringBeforeLast('/', song.localUri)
     }
+
+    /** Keep all credited file artists, including collaborators on individual tracks. */
+    fun albumArtists(songs: List<Song>): List<String> =
+        (songs.flatMap { SongText.splitArtists(it.albumArtist) } + songs.flatMap { it.artists })
+            .map(::known)
+            .filter { it.isNotBlank() && normalized(it) !in setOf("群星", "various artists", "various artist") }
+            .distinctBy(::normalized)
 
     fun albums(songs: List<Song>): List<LibraryAlbum> {
         val local = songs
@@ -49,12 +56,11 @@ object LibraryCollections {
         }
         return groups.map { (key, entries) ->
             val first = entries.first()
-            val albumArtists = entries.map { known(it.albumArtist) }.filter(String::isNotBlank).distinctBy(::normalized)
-            val artists = entries.flatMap { it.artists }.map(::known).filter(String::isNotBlank).distinctBy(::normalized)
+            val artists = albumArtists(entries)
             LibraryAlbum(
                 key = key,
                 name = known(first.album).ifBlank { folder(first).substringAfterLast('/').ifBlank { "未知专辑" } },
-                artist = albumArtists.firstOrNull() ?: artists.singleOrNull() ?: if (artists.isEmpty()) "未知艺人" else "群星",
+                artist = artists.joinToString(" / ").ifBlank { "未知艺人" },
                 songs = entries.sortedWith(compareBy<Song> { it.discNumber.takeIf { n -> n > 0 } ?: 1 }
                     .thenBy { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }),

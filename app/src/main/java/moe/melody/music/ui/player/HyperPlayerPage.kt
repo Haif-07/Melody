@@ -381,6 +381,7 @@ fun HyperPlayerPageContent(
     }
     val artwork = artworkState.value
     val texturePalette = artwork.second?.immersive
+    val textureContentTop = remember { mutableFloatStateOf(0f) }
 
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
     val scope = rememberCoroutineScope()
@@ -481,6 +482,7 @@ fun HyperPlayerPageContent(
             advancedMaterial = advancedMaterial,
             immersiveCover = immersiveCoverAllowed && settings.immersiveCover && !isLandscape && !isTablet,
             textureMode = textureMode,
+            textureContentTop = { textureContentTop.floatValue },
             playing = ambientAnimate,
         )
 
@@ -565,6 +567,7 @@ fun HyperPlayerPageContent(
                 onToggleImmersive = toggleImmersiveHere,
                 onOpenLyricsSettings = { showLyricsSheet = true },
                 textureMode = textureMode,
+                onTextureContentTop = { textureContentTop.floatValue = it },
             )
         } else {
             PortraitPlayerUi(
@@ -853,6 +856,7 @@ private fun ImmersivePortraitPlayerUi(
     onToggleImmersive: () -> Unit,
     onOpenLyricsSettings: () -> Unit,
     textureMode: Boolean = false,
+    onTextureContentTop: (Float) -> Unit = {},
 ) {
     val inlineLyricActions = !radioMode
 
@@ -950,6 +954,7 @@ private fun ImmersivePortraitPlayerUi(
         } else {
             0f
         }
+        SideEffect { onTextureContentTop(titleTopPx) }
         val coverTopPx = if (!textureMode && titleTopPx > 0f) {
             (titleTopPx - titleGapPx - coverSidePx - anchorLiftPx).coerceAtLeast(0f)
         } else {

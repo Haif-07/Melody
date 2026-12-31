@@ -1188,6 +1188,7 @@ fun ArtistPickerSheet(
     onDismiss: () -> Unit,
     onPick: (String, String) -> Unit,
     backdrop: Backdrop? = null,
+    title: String = "选择歌手",
 ) {
     var lastSong by remember { mutableStateOf<Song?>(null) }
     if (song != null) lastSong = song
@@ -1237,7 +1238,7 @@ fun ArtistPickerSheet(
             val cardHeight = (ArtistPickerRowHeight * entry.artists.size + 12.dp)
                 .coerceAtMost(listMax)
             Column(modifier = Modifier.fillMaxWidth()) {
-                SheetHeader("选择歌手", standardTitle = true)
+                SheetHeader(title, standardTitle = true)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

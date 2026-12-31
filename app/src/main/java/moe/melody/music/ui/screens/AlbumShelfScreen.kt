@@ -56,7 +56,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withTimeoutOrNull
 import moe.melody.music.music.CoverSize
 import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.PlaybackController
@@ -173,24 +172,23 @@ private fun AlbumShelfTracks(
 ) {
     var songs by remember { mutableStateOf(album.songs) }
     var loading by remember { mutableStateOf(songs.isEmpty()) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<StreamApi.AlbumFailure?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(album.key, reload) {
         if (songs.isNotEmpty()) return@LaunchedEffect
         loading = true
-        failed = false
+        failure = null
         try {
-            val info = withTimeoutOrNull(20_000L) {
-                StreamApi.albumInfo(album.albumId, album.pluginId, album.albumMid, album.name, album.artist)
-            }
+            val result = StreamApi.albumInfo(album.albumId, album.pluginId, album.albumMid, album.name, album.artist)
             currentCoroutineContext().ensureActive()
-            if (info == null) failed = true
-            else {
+            if (result is StreamApi.AlbumResult.Unavailable) failure = result.reason
+            else if (result is StreamApi.AlbumResult.Success) {
+                val info = result.info
                 songs = info.songs
                 if (songs.isNotEmpty()) MusicLibrary.updateSavedAlbum(album.copy(
                     name = info.name.ifBlank { album.name }, artist = info.artist.ifBlank { album.artist },
-                    cover = info.cover.ifBlank { album.cover }, albumId = info.id.ifBlank { album.albumId },
-                    albumMid = info.mid.ifBlank { album.albumMid }, songs = songs,
+                    cover = info.cover.ifBlank { album.cover }, albumId = info.id,
+                    albumMid = info.mid, pluginId = info.pluginId, songs = songs,
                     publishDate = info.publishDate.ifBlank { album.publishDate },
                     description = info.description.ifBlank { album.description },
                 ))
@@ -198,7 +196,7 @@ private fun AlbumShelfTracks(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            failed = true
+            failure = StreamApi.AlbumFailure.LOAD_FAILED
         } finally {
             loading = false
         }
@@ -206,9 +204,9 @@ private fun AlbumShelfTracks(
     if (loading || songs.isEmpty()) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
-            Text(if (loading) "正在加载歌曲" else if (failed) "歌曲加载失败" else "暂无歌曲",
+            Text(if (loading) "正在加载歌曲" else failure?.message ?: "暂无歌曲",
                 color = MiuixTheme.colorScheme.onSurfaceSecondary)
-            if (failed) TextButton("重试", onClick = { reload++ })
+            if (failure?.retryable == true) TextButton("重试", onClick = { reload++ })
         }
     } else {
         // Observe track/status changes without recomposing the list for playback position ticks.

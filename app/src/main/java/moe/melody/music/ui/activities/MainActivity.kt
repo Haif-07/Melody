@@ -141,6 +141,7 @@ import moe.melody.music.music.PlaybackService
 import moe.melody.music.music.Playlist
 import moe.melody.music.music.PlaylistImporter
 import moe.melody.music.music.Song
+import moe.melody.music.music.trackKey
 import moe.melody.music.music.SavedAlbum
 import moe.melody.music.music.WallpaperBackground
 import moe.melody.music.music.WallpaperManager
@@ -217,6 +218,8 @@ import moe.melody.music.ui.player.MiniPlayerWidthFraction
 import moe.melody.music.ui.player.MiniPlayerToNavBarSpacing
 import moe.melody.music.ui.player.rememberHyperPlayerState
 import moe.melody.music.ui.screens.AlbumScreen
+import moe.melody.music.ui.screens.HyperSearchResultState
+import moe.melody.music.ui.screens.ArtistSearchResultState
 import moe.melody.music.ui.screens.AboutAppScreen
 import moe.melody.music.music.UpdateDownload
 import moe.melody.music.ui.screens.CheckUpdateScreen
@@ -644,10 +647,20 @@ fun MelodyApp() {
     var favoritesSearchSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var searchArtistName by remember { mutableStateOf("") }
     var searchArtistPluginId by remember { mutableStateOf("") }
+    var searchRestoring by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf(HyperSearchResultState()) }
+    var artistSearchResults by remember { mutableStateOf(ArtistSearchResultState()) }
+    val searchReturns = remember { mutableListOf<SearchReturnContext>() }
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded && !searchRestoring) {
+            searchResults = HyperSearchResultState()
+            artistSearchResults = ArtistSearchResultState()
+        } else if (!searchExpanded) searchRestoring = false
+    }
 
     val searchScrollStrength = remember { mutableStateOf(0f) }
 
-    val searchOverlayProgress = rememberGlassSearchProgress(searchExpanded)
+    val searchOverlayProgress = rememberGlassSearchProgress(searchExpanded, restoring = searchRestoring)
     val exploreScrollBehavior = MiuixScrollBehavior()
     val trendScrollBehavior = MiuixScrollBehavior()
     val libraryScrollBehavior = MiuixScrollBehavior()
@@ -764,12 +777,23 @@ fun MelodyApp() {
         containerRoutes.keys.removeAll { it.first !in origins }
         val retained = containerRoutes.values.toSet() + origins
         containerPreviewCovers.keys.retainAll(retained)
+        searchReturns.removeAll { it.destination !in origins }
     }
     fun pushRoute(target: MusicRoute) {
         if (target is MusicRoute.AlbumShelf && albumShelfRoute != null) return
         // The source and destination must share the exact key, including this visit's navId.
         val bound = target.containerDestination()?.let { containerRoutes[navBackStack.last() to it.bindingKey] }
         val stamped = bound ?: stampRoute(target)
+        if (searchExpanded) {
+            if (stamped !is MusicRoute.AlbumShelf) searchReturns += SearchReturnContext(
+                origin = navBackStack.last(), destination = stamped,
+                query = searchQuery, mode = searchMode,
+                artistName = searchArtistName, artistPluginId = searchArtistPluginId,
+                playlistSongs = playlistSearchSongs, favoriteSongs = favoritesSearchSongs,
+                results = searchResults, artistResults = artistSearchResults,
+            )
+            searchExpanded = false
+        }
         AnimationBooster.elevated()
         if (stamped is MusicRoute.AlbumShelf) {
             albumShelfClosing = false
@@ -796,7 +820,23 @@ fun MelodyApp() {
         }
         if (navBackStack.size > 1) {
             AnimationBooster.elevated()
-            navBackStack.removeLastOrNull()
+            val removed = navBackStack.removeLastOrNull()
+            val searchReturn = searchReturns.lastOrNull { it.destination == removed }
+            if (searchReturn != null) {
+                searchReturns.remove(searchReturn)
+                if (navBackStack.lastOrNull() == searchReturn.origin) {
+                    searchQuery = searchReturn.query
+                    searchMode = searchReturn.mode
+                    searchArtistName = searchReturn.artistName
+                    searchArtistPluginId = searchReturn.artistPluginId
+                    playlistSearchSongs = searchReturn.playlistSongs
+                    favoritesSearchSongs = searchReturn.favoriteSongs
+                    searchResults = searchReturn.results
+                    artistSearchResults = searchReturn.artistResults
+                    searchRestoring = true
+                    searchExpanded = true
+                }
+            }
         }
     }
 
@@ -1200,7 +1240,6 @@ fun MelodyApp() {
         if (name.isBlank()) return
 
         playerState.collapse()
-        searchExpanded = false
         pushRoute(MusicRoute.Artist(name, fallbackId, pluginId))
     }
 
@@ -1214,7 +1253,6 @@ fun MelodyApp() {
         if (name.isBlank()) return
 
         playerState.collapse()
-        searchExpanded = false
         pushRoute(
             MusicRoute.Album(
                 name = name,
@@ -1228,7 +1266,6 @@ fun MelodyApp() {
 
     fun openLibraryAlbum(album: LibraryAlbum) {
         playerState.collapse()
-        searchExpanded = false
         pushRoute(MusicRoute.Album(
             name = album.name, artist = album.artist, librarySongs = album.songs,
             pluginId = if (album.songs.firstOrNull()?.isCloud == true) "cloud" else "",
@@ -1712,15 +1749,12 @@ fun MelodyApp() {
                                     onPlaySongs = { list, index ->
                                         playList(list, index, hapticFeedback = false)
                                     },
-                                    onOpenAlbum = { song ->
-                                        val entry = StreamApi.entrySong(song)
+                                    onOpenAlbum = { album ->
                                         pushRoute(MusicRoute.Album(
-                                            name = entry.albumText,
-                                            artist = entry.artists.firstOrNull().orEmpty(),
-                                            albumId = entry.albumId,
-                                            pluginId = StreamApi.entryPluginId(song),
-                                            albumMid = entry.albumMid,
-                                            initialCover = StreamApi.coverUrl(song, CoverSize.MEDIUM.request),
+                                            name = album.name, artist = album.artist,
+                                            albumId = album.albumId, pluginId = album.pluginId,
+                                            albumMid = album.albumMid, librarySongs = album.librarySongs,
+                                            localOnly = album.localOnly, initialCover = album.cover,
                                         ))
                                     },
                                     onMore = { song -> openMore(song, null, "删除歌曲") },
@@ -2157,6 +2191,17 @@ fun MelodyApp() {
                         onPlay = { list, index -> playList(list, index, preferFirstSource = true) },
                         onShuffle = { list -> shuffleList(list, preferFirstSource = true) },
                         onMore = { song -> openMore(song, null, "删除歌曲") },
+                        onOpenArtist = { name ->
+                            val albumSongs = current.collectedAlbum?.songs.orEmpty() + current.librarySongs
+                            val cloud = current.collectedAlbum?.key?.startsWith("cloud:") == true ||
+                                albumSongs.firstOrNull()?.isCloud == true
+                            val library = if (cloud) WebDavApi.cachedSongs() else LocalLibrary.songs.value
+                            val available = HiddenLibrary.visibleSongs((library + albumSongs).distinctBy { it.trackKey },
+                                HiddenLibrary.songIds.value, HiddenLibrary.folders.value)
+                            pushRoute(MusicRoute.Artist(name, librarySongs = available.filter {
+                                LibraryCollections.albumArtists(listOf(it)).any { artist -> artist.equals(name, ignoreCase = true) }
+                            }))
+                        },
                     )
                 }
             }
@@ -2479,6 +2524,7 @@ fun MelodyApp() {
 
         GlassSearchOverlay(
             expanded = searchExpanded,
+            restoring = searchRestoring,
             onDismissRequest = { searchExpanded = false },
             backdrop = searchPageBackdrop,
             progressState = searchOverlayProgress,
@@ -2511,30 +2557,32 @@ fun MelodyApp() {
             modifier = Modifier,
         ) { q ->
             if (searchMode == SearchMode.Artist) {
-                ArtistSearchScreen(
-                    artistName = searchArtistName,
-                    pluginId = searchArtistPluginId,
-                    query = q,
-                    active = searchExpanded,
-                    onPlaySongs = { list, index ->
-                        playList(list, index, preferFirstSource = true)
-                        searchExpanded = false
-                    },
-                    onMore = { song -> openMore(song, null, "删除歌曲") },
-                    onOpenAlbum = { name, artist, id, mid ->
-                        searchExpanded = false
-                        navigateFromPlayer(
-                            MusicRoute.Album(
-                                name = name,
-                                artist = artist,
-                                albumId = id,
-                                pluginId = searchArtistPluginId,
-                                albumMid = mid,
-                            ),
-                        )
-                    },
-                    onScrollStrengthChange = { searchScrollStrength.value = it },
-                )
+                key(artistSearchResults) {
+                    ArtistSearchScreen(
+                        artistName = searchArtistName,
+                        pluginId = searchArtistPluginId,
+                        query = q,
+                        active = searchExpanded,
+                        resultState = artistSearchResults,
+                        onPlaySongs = { list, index ->
+                            playList(list, index, preferFirstSource = true)
+                            searchExpanded = false
+                        },
+                        onMore = { song -> openMore(song, null, "删除歌曲") },
+                        onOpenAlbum = { name, artist, id, mid ->
+                            navigateFromPlayer(
+                                MusicRoute.Album(
+                                    name = name,
+                                    artist = artist,
+                                    albumId = id,
+                                    pluginId = searchArtistPluginId,
+                                    albumMid = mid,
+                                ),
+                            )
+                        },
+                        onScrollStrengthChange = { searchScrollStrength.value = it },
+                    )
+                }
             } else if (searchMode == SearchMode.Library) {
                 LibrarySearchScreen(
                     query = q,
@@ -2581,54 +2629,54 @@ fun MelodyApp() {
                     onScrollStrengthChange = { searchScrollStrength.value = it },
                 )
             } else {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides searchPageBackdropState,
-                LocalRailContentInset provides railInset,
-                LocalIsWideScreen provides wideScreen,
-            ) {
-            HyperSearchScreen(
-                query = q,
-                onQueryText = { searchQuery = it },
-                active = searchExpanded,
-                onScrollStrengthChange = { searchScrollStrength.value = it },
-                onPlaySongs = { list, index ->
-                    playList(list, index)
-                    searchExpanded = false
-                },
-                onMore = { song -> openMore(song, null, "删除歌曲") },
-                onOpenArtist = { name, id ->
-                    searchExpanded = false
-                    navigateFromPlayer(
-                        MusicRoute.Artist(
-                            name,
-                            id,
-                            StreamApi.selectedSearchPlugin()?.id.orEmpty(),
-                        ),
-                    )
-                },
-                onOpenAlbum = { name, artist, id, mid ->
-                    searchExpanded = false
-                    navigateFromPlayer(
-                        MusicRoute.Album(
-                            name = name,
-                            artist = artist,
-                            albumId = id,
-                            pluginId = StreamApi.selectedSearchPlugin()?.id.orEmpty(),
-                            albumMid = mid,
-                        ),
-                    )
-                },
-                onOpenPlaylist = { playlist ->
-                    searchExpanded = false
-                    navigateFromPlayer(
-                        MusicRoute.OnlinePlaylist(
-                            playlistId = playlist.id,
-                            playlistName = playlist.name,
+                CompositionLocalProvider(
+                    LocalPageBackdrop provides searchPageBackdropState,
+                    LocalRailContentInset provides railInset,
+                    LocalIsWideScreen provides wideScreen,
+                ) {
+                    key(searchResults) {
+                        HyperSearchScreen(
+                            query = q,
+                            onQueryText = { searchQuery = it },
+                            active = searchExpanded,
+                            resultState = searchResults,
+                            onScrollStrengthChange = { searchScrollStrength.value = it },
+                            onPlaySongs = { list, index ->
+                                playList(list, index)
+                                searchExpanded = false
+                            },
+                            onMore = { song -> openMore(song, null, "删除歌曲") },
+                            onOpenArtist = { name, id ->
+                                navigateFromPlayer(
+                                    MusicRoute.Artist(
+                                        name,
+                                        id,
+                                        StreamApi.selectedSearchPlugin()?.id.orEmpty(),
+                                    ),
+                                )
+                            },
+                            onOpenAlbum = { name, artist, id, mid ->
+                                navigateFromPlayer(
+                                    MusicRoute.Album(
+                                        name = name,
+                                        artist = artist,
+                                        albumId = id,
+                                        pluginId = StreamApi.selectedSearchPlugin()?.id.orEmpty(),
+                                        albumMid = mid,
+                                    ),
+                                )
+                            },
+                            onOpenPlaylist = { playlist ->
+                                navigateFromPlayer(
+                                    MusicRoute.OnlinePlaylist(
+                                        playlistId = playlist.id,
+                                        playlistName = playlist.name,
+                                    )
+                                )
+                            },
                         )
-                    )
-                },
-            )
-            }
+                    }
+                }
             }
         }
 
@@ -2909,7 +2957,6 @@ fun MelodyApp() {
                     val localMetadata = song.isLocal && !song.isCloud
                     val entry = if (localMetadata) song else StreamApi.entrySong(song)
                     val plugin = if (localMetadata) "" else StreamApi.entryPluginId(song)
-                    searchExpanded = false
                     when {
                         entry.artists.size > 1 -> artistPickerSong = entry
                         entry.artists.isEmpty() -> openMatchedArtist(
@@ -3625,6 +3672,19 @@ private fun QualitySheet(
 }
 
 private enum class SearchMode { Online, Library, Artist, Playlist, Favorites }
+
+private data class SearchReturnContext(
+    val origin: NavKey,
+    val destination: MusicRoute,
+    val query: String,
+    val mode: SearchMode,
+    val artistName: String,
+    val artistPluginId: String,
+    val playlistSongs: List<Song>,
+    val favoriteSongs: List<Song>,
+    val results: HyperSearchResultState,
+    val artistResults: ArtistSearchResultState,
+)
 
 private data class SourceRematchRequest(
     val songs: List<Song>,

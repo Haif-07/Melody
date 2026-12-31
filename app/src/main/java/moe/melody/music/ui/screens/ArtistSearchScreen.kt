@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,11 +71,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private enum class ArtistSearchStage { Idle, Loading, Results }
 
 @Composable
-fun ColumnScope.ArtistSearchScreen(
+internal fun ColumnScope.ArtistSearchScreen(
     artistName: String,
     pluginId: String,
     query: String,
     active: Boolean,
+    resultState: ArtistSearchResultState,
     onPlaySongs: (List<Song>, Int) -> Unit,
     onMore: (Song) -> Unit,
     onOpenAlbum: (String, String, String, String) -> Unit,
@@ -87,18 +87,22 @@ fun ColumnScope.ArtistSearchScreen(
     val scope = rememberCoroutineScope()
     val wallpaperState by WallpaperManager.state.collectAsState()
 
-    var songs by remember(artistName, pluginId) { mutableStateOf<List<Song>>(emptyList()) }
-    var albums by remember(artistName, pluginId) { mutableStateOf<List<StreamApi.SearchAlbum>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var searchedKeyword by remember(artistName, pluginId) { mutableStateOf("") }
+    var songs by resultState.songs
+    var albums by resultState.albums
+    var loading by resultState.loading
+    var searchedKeyword by resultState.searchedKeyword
     val searchSeq = remember { AtomicInteger(0) }
 
-    val pagerState = rememberPagerState(pageCount = { 2 })
-    val songListState = rememberLazyListState()
-    val albumListState = rememberLazyListState()
-    val listStates = remember(songListState, albumListState) {
-        listOf(songListState, albumListState)
+    val freshPagerState = rememberPagerState(pageCount = { 2 })
+    val pagerState = remember(resultState) {
+        resultState.pagerState ?: freshPagerState.also { resultState.pagerState = it }
     }
+    val freshListStates = listOf(rememberLazyListState(), rememberLazyListState())
+    val listStates = remember(resultState) {
+        resultState.listStates ?: freshListStates.also { resultState.listStates = it }
+    }
+    val songListState = listStates[0]
+    val albumListState = listStates[1]
 
     LaunchedEffect(query, artistName, pluginId, active) {
         val my = searchSeq.incrementAndGet()
@@ -143,9 +147,10 @@ fun ColumnScope.ArtistSearchScreen(
     }
 
     LaunchedEffect(searchedKeyword) {
-        if (searchedKeyword.isNotBlank()) {
+        if (searchedKeyword.isNotBlank() && resultState.positionedKeyword != searchedKeyword) {
             if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
             listStates.forEach { it.scrollToItem(0) }
+            resultState.positionedKeyword = searchedKeyword
         }
     }
 

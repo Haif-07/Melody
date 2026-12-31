@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 internal object SongText {
@@ -677,8 +678,7 @@ internal object SourceAlbum {
     }
 
     private fun cachedMetaFor(pluginId: String, albumId: String, albumMid: String): JSONObject? {
-        val ids = listOf(albumId, albumMid)
-            .map { it.substringAfterLast("~").trim() }
+        val ids = listOf(albumId, albumMid).flatMap { listOf(it.trim(), it.substringAfterLast("~").trim()) }
             .filter { it.isNotBlank() }
             .distinct()
         for (key in ids) {
@@ -708,28 +708,18 @@ internal object SourceAlbum {
         albumName: String,
         artistName: String,
     ): JSONObject? {
-        val name = albumName.trim()
-        if (name.isBlank()) return null
-        val keywords = if (artistName.isBlank()) listOf(name) else listOf("$name $artistName", name)
+        if (albumName.isBlank()) return null
+        val keywords = if (artistName.isBlank()) listOf(albumName) else listOf("$albumName $artistName", albumName)
         val artists = SongText.splitArtists(artistName, platform)
         for (keyword in keywords) {
-            val hits = runCatching { SourceApi.search(plugin, keyword, "album", 1) }
-                .getOrDefault(emptyList())
-            val same = hits.filter {
-                SourceApi.textOf(it, "id").isNotBlank() &&
-                    SongText.sameTitle(SourceApi.textOf(it, "title", "name"), name)
-            }
-            if (same.isEmpty()) continue
-            val pick = same.firstOrNull { hit ->
-                artists.isNotEmpty() &&
-                    SongText.shareArtist(
-                        SongText.splitArtists(SourceApi.textOf(hit, "artist"), platform),
-                        artists,
-                    )
-            } ?: same.first()
-            val id = SourceApi.textOf(pick, "id")
-            if (id.isBlank()) continue
-            rememberItem(plugin.id, id, pick)
+            val hits = SourceApi.search(plugin, keyword, "album", 1, requireResult = true)
+            val pick = hits.firstOrNull { hit ->
+                val hitArtists = SongText.splitArtists(SourceApi.textOf(hit, "artist"), platform)
+                usableId(SourceApi.textOf(hit, "id", "albumMID", "albumMid", "albummid")).isNotBlank() &&
+                    SongText.sameTitle(SourceApi.textOf(hit, "title", "name"), albumName) &&
+                    (artists.isEmpty() || (hitArtists.isNotEmpty() && SongText.shareArtist(hitArtists, artists)))
+            } ?: continue
+            rememberItem(plugin.id, SourceApi.textOf(pick, "id"), pick)
             return pick
         }
         return null
@@ -737,20 +727,189 @@ internal object SourceAlbum {
 
     private suspend fun albumSongsByName(
         plugin: MusicFreePlugin,
+        platform: String,
         albumName: String,
         artistName: String,
     ): List<Song> {
+        if (albumName.isBlank()) return emptyList()
         val keywords = if (artistName.isBlank()) listOf(albumName) else listOf("$albumName $artistName", albumName)
+        val artists = SongText.splitArtists(artistName, platform)
         for (keyword in keywords) {
-            val hits = runCatching { SourceApi.search(plugin, keyword, "music", 1) }
-                .getOrDefault(emptyList())
+            val hits = SourceApi.search(plugin, keyword, "music", 1, requireResult = true)
             val out = hits.mapNotNull { item ->
                 if (!SongText.sameTitle(SourceApi.textOf(item, "album"), albumName)) return@mapNotNull null
+                val hitArtists = SongText.splitArtists(SourceApi.textOf(item, "artist"), platform)
+                if (artists.isNotEmpty() && (hitArtists.isEmpty() || !SongText.shareArtist(hitArtists, artists))) {
+                    return@mapNotNull null
+                }
                 SourceApi.songFrom(item, plugin)
             }.distinctBy { it.id }
             if (out.isNotEmpty()) return out
         }
         return emptyList()
+    }
+
+    private fun usableId(value: String): String = value.trim().takeUnless {
+        it.substringAfterLast("~").lowercase(Locale.ROOT) in setOf("", "0", "-1", "null", "undefined")
+    }.orEmpty()
+
+    private data class AlbumTracks(val official: JSONObject?, val songs: List<Song>)
+
+    private suspend fun albumTracks(
+        plugin: MusicFreePlugin,
+        platform: String,
+        id: String,
+        mid: String,
+        meta: JSONObject?,
+        albumName: String,
+    ): AlbumTracks? {
+        val input = payload(meta, id, mid, platform)
+        val songs = ArrayList<Song>()
+        var official: JSONObject? = null
+        for (page in 1..8) {
+            val root = checkNotNull(SourceApi.call(plugin, "getAlbumInfo", input, page))
+            val albumItem = root.optJSONObject("albumItem")
+            if (official == null && isUsableOfficialAlbum(albumItem)) official = albumItem
+            val title = textOf(official, "title", "name", "albumName")
+            if (albumName.isNotBlank() && title.isNotBlank() && !SongText.sameTitle(title, albumName)) return null
+            val list = checkNotNull(root.optJSONArray("musicList"))
+            for (i in 0 until list.length()) {
+                songs += checkNotNull(list.optJSONObject(i)?.let { SourceApi.songFrom(it, plugin) })
+            }
+            if (root.optBoolean("isEnd", true)) break
+        }
+        val distinct = songs.distinctBy { it.id }
+        val songAlbums = distinct.map { it.album }.filter(String::isNotBlank)
+        if (albumName.isNotBlank() && songAlbums.isNotEmpty() &&
+            songAlbums.none { SongText.sameTitle(it, albumName) }) return null
+        // An empty response alone cannot confirm that an unverified ID belongs to an album.
+        if (distinct.isEmpty() && official == null && meta == null) return null
+        return AlbumTracks(official, distinct)
+    }
+
+    private suspend fun infoFromSource(
+        target: MusicFreePlugin,
+        albumId: String,
+        albumMid: String,
+        albumName: String,
+        artistName: String,
+    ): StreamApi.AlbumResult {
+        val platform = MusicFreePlatforms.normalize(target.name)
+        val albumMethod = MusicFreeRuntime.supportsMethod(target.id, "getAlbumInfo")
+        val searchMethod = if (albumName.isNotBlank()) MusicFreeRuntime.supportsMethod(target.id, "search") else false
+        val albumSearch = searchMethod == true && (target.searchTypes.isEmpty() || "album" in target.searchTypes)
+        val musicSearch = searchMethod == true && (target.searchTypes.isEmpty() || "music" in target.searchTypes)
+        var failed = albumMethod == null || searchMethod == null
+        var id = usableId(albumId)
+        var mid = usableId(albumMid)
+        var meta = cachedMetaFor(target.id, id, mid)
+        val cachedName = textOf(meta, "title", "name", "albumName")
+        if (albumName.isNotBlank() && cachedName.isNotBlank() && !SongText.sameTitle(cachedName, albumName)) {
+            id = ""
+            mid = ""
+            meta = null
+        }
+        if (mid.isBlank()) mid = usableId(textOf(meta, "albumMID", "albumMid", "albummid"))
+        var matched = false
+        suspend fun matchAlbum() {
+            matched = true
+            val match = runCatchingCancellable { resolveAlbumItem(target, platform, albumName, artistName) }
+            if (match.isFailure) failed = true
+            match.getOrNull()?.let { found ->
+                // Replace the entire source-specific identity, including an old incorrect MID.
+                meta = found
+                mid = usableId(SourceApi.textOf(found, "albumMID", "albumMid", "albummid"))
+                id = usableId(SourceApi.textOf(found, "id")).ifBlank { mid }
+            }
+        }
+        if (albumSearch && (meta == null || (id.isBlank() && mid.isBlank()) ||
+                (platform == MusicFreePlatforms.QQ && mid.isBlank()))) matchAlbum()
+        suspend fun fetchTracks(): AlbumTracks? {
+            if (albumMethod != true || (id.isBlank() && mid.isBlank())) return null
+            val response = runCatchingCancellable { albumTracks(target, platform, id, mid, meta, albumName) }
+            if (response.isFailure) failed = true
+            return response.getOrNull()
+        }
+        var tracks = fetchTracks()
+        if (tracks?.songs.isNullOrEmpty() && albumSearch && !matched) {
+            val previousId = id to mid
+            matchAlbum()
+            if (previousId != (id to mid)) tracks = fetchTracks()
+        }
+        var distinct = tracks?.songs.orEmpty()
+        if (distinct.isEmpty() && musicSearch) {
+            val search = runCatchingCancellable { albumSongsByName(target, platform, albumName, artistName) }
+            if (search.isFailure) failed = true
+            distinct = search.getOrDefault(emptyList())
+            if (distinct.isNotEmpty() && (tracks == null || (id.isBlank() && mid.isBlank()))) {
+                val foundId = distinct.map { usableId(it.albumId) }.filter(String::isNotBlank).distinct().singleOrNull().orEmpty()
+                val foundMid = distinct.map { usableId(it.albumMid) }.filter(String::isNotBlank).distinct().singleOrNull().orEmpty()
+                id = foundId
+                mid = foundMid
+                if (id.isNotBlank() || mid.isNotBlank()) {
+                    meta = cachedMetaFor(target.id, id, mid)
+                    val fullAlbum = fetchTracks()
+                    if (fullAlbum != null && fullAlbum.songs.isNotEmpty()) {
+                        tracks = fullAlbum
+                        distinct = fullAlbum.songs
+                    }
+                }
+            }
+        }
+        if (tracks == null && distinct.isEmpty()) {
+            val reason = when {
+                failed -> StreamApi.AlbumFailure.LOAD_FAILED
+                albumMethod != true && !albumSearch && !musicSearch -> StreamApi.AlbumFailure.UNSUPPORTED
+                (id.isBlank() && mid.isBlank()) && albumName.isBlank() -> StreamApi.AlbumFailure.INSUFFICIENT_INFO
+                albumMethod == true && !albumSearch && !musicSearch && id.isBlank() && mid.isBlank() ->
+                    StreamApi.AlbumFailure.UNSUPPORTED
+                else -> StreamApi.AlbumFailure.NOT_FOUND
+            }
+            return StreamApi.AlbumResult.Unavailable(reason)
+        }
+        val official = tracks?.official
+        if (official != null) {
+            val officialId = usableId(textOf(official, "id"))
+            val officialMid = usableId(textOf(official, "albumMID", "albumMid", "albummid"))
+            if (id.isBlank()) id = officialId
+            if (mid.isBlank()) mid = officialMid
+            for (key in listOf(id, mid, officialId, officialMid).filter(String::isNotBlank).distinct()) {
+                rememberItem(target.id, key, official)
+            }
+        }
+        val created = epochMillis(
+            textOf(official, "createAt", "publishTime", "pubTime", "date")
+                .ifBlank { textOf(meta, "createAt", "publishTime", "pubTime", "date") },
+        )
+        if (platform == MusicFreePlatforms.MIGU && distinct.any { it.durationMs <= 0L }) {
+            val durations = runCatchingCancellable {
+                withTimeoutOrNull(2_000L) { MetadataApi.miguAlbumDurations(id.substringAfterLast("~")) }
+            }.getOrNull().orEmpty()
+            distinct = distinct.map { song ->
+                val filled = durations[song.id] ?: 0L
+                if (song.durationMs <= 0L && filled > 0L) song.copy(durationMs = filled) else song
+            }
+        }
+        val sourceCover = CoverUrls.fromSource(textOf(official, "artwork", "coverImg"))
+            .ifBlank { CoverUrls.fromSource(textOf(meta, "artwork", "coverImg")) }
+        val cover = sourceCover.ifBlank { distinct.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty() }.ifBlank {
+            runCatchingCancellable {
+                withTimeoutOrNull(2_000L) { MetadataApi.albumCover(platform, id.substringAfterLast("~"), mid.substringAfterLast("~")) }
+            }.getOrNull().orEmpty()
+        }
+        return StreamApi.AlbumResult.Success(StreamApi.AlbumInfo(
+            id = id.ifBlank { mid }, mid = mid, pluginId = target.id,
+            name = textOf(official, "title", "name", "albumName")
+                .ifBlank { textOf(meta, "title", "name", "albumName") }.ifBlank { albumName },
+            cover = cover,
+            artist = textOf(official, "artist", "singer", "author")
+                .ifBlank { textOf(meta, "artist", "singer", "author") }
+                .ifBlank { albumArtistFallback(distinct) }.ifBlank { artistName },
+            publishDate = if (created > 0L) SimpleDateFormat("yyyy.MM.dd", Locale.getDefault()).format(Date(created)) else "",
+            songs = distinct,
+            description = textOf(official, "description", "intro", "desc")
+                .ifBlank { textOf(meta, "description", "intro", "desc") },
+        ))
     }
 
     suspend fun info(
@@ -759,112 +918,43 @@ internal object SourceAlbum {
         pluginId: String = "",
         albumName: String = "",
         artistName: String = "",
-    ): StreamApi.AlbumInfo? = withContext(Dispatchers.IO) {
-        val target = StreamApi.resolvePlugin(pluginId) ?: return@withContext null
-        val platform = MusicFreePlatforms.normalize(target.name)
-        var id = albumId
-        var mid = albumMid
-        var meta = cachedMetaFor(target.id, id, mid)
-        if (meta != null && mid.isBlank()) {
-            mid = textOf(meta, "albumMID", "albumMid", "albummid")
+    ): StreamApi.AlbumResult = withContext(Dispatchers.IO) {
+        val name = albumName.trim().takeUnless { it in setOf("未知专辑", "未知", "<unknown>") }.orEmpty()
+        val artist = artistName.trim().takeUnless { it in setOf("未知艺术家", "未知艺人", "未知歌手", "<unknown>") }.orEmpty()
+        val id = usableId(albumId)
+        val mid = usableId(albumMid)
+        if (name.isBlank() && (pluginId.isBlank() || (id.isBlank() && mid.isBlank()))) {
+            return@withContext StreamApi.AlbumResult.Unavailable(StreamApi.AlbumFailure.INSUFFICIENT_INFO)
         }
-        val missingId = id.isBlank() && mid.isBlank()
-        if (albumName.isNotBlank() &&
-            (missingId || meta == null || (platform == MusicFreePlatforms.QQ && mid.isBlank()))
-        ) {
-            val found = resolveAlbumItem(target, platform, albumName, artistName)
-            if (found != null) {
-                if (meta == null) meta = found
-                val foundId = SourceApi.textOf(found, "id")
-                val foundMid = SourceApi.textOf(found, "albumMID", "albumMid", "albummid")
-                if (missingId && foundId.isNotBlank()) {
-                    id = foundId
+        val plugins = MusicFreePluginStore.enabledPlugins()
+        if (plugins.isEmpty()) return@withContext StreamApi.AlbumResult.Unavailable(StreamApi.AlbumFailure.NO_ENABLED_SOURCE)
+        val prepared = runCatchingCancellable { MusicFreeRuntime.prepare() }
+        if (prepared.isFailure) return@withContext StreamApi.AlbumResult.Unavailable(StreamApi.AlbumFailure.LOAD_FAILED)
+        val original = plugins.firstOrNull { it.id == pluginId }
+        val ordered = listOfNotNull(original) + plugins.filter { it.id != original?.id }
+        var empty: StreamApi.AlbumResult.Success? = null
+        val failures = mutableListOf<StreamApi.AlbumFailure>()
+        for (target in ordered) {
+            if (target != original && name.isBlank()) continue
+            val result = runCatchingCancellable {
+                withTimeoutOrNull(20_000L) {
+                    // IDs from the original source never enter another source's namespace.
+                    infoFromSource(target, if (target == original) id else "", if (target == original) mid else "", name, artist)
                 }
-                if (mid.isBlank() && foundMid.isNotBlank()) mid = foundMid
-                if (id.isBlank() && foundMid.isNotBlank()) id = foundId.ifBlank { foundMid }
+            }.getOrNull() ?: StreamApi.AlbumResult.Unavailable(StreamApi.AlbumFailure.LOAD_FAILED)
+            when (result) {
+                is StreamApi.AlbumResult.Success -> {
+                    if (result.info.songs.isNotEmpty()) return@withContext result
+                    if (empty == null) empty = result
+                }
+                is StreamApi.AlbumResult.Unavailable -> failures += result.reason
             }
         }
-        if (id.isBlank() && mid.isBlank() && albumName.isBlank()) return@withContext null
-
-        val rawId = id.substringAfterLast("~")
-        val rawMid = mid.substringAfterLast("~")
-        val songs = ArrayList<Song>()
-        var official: JSONObject? = null
-        if (id.isNotBlank() || mid.isNotBlank()) {
-            val payload = payload(meta, id, mid, platform)
-            for (page in 1..8) {
-                val root = runCatching { SourceApi.call(target, "getAlbumInfo", payload, page) }
-                    .getOrNull() ?: break
-                if (official == null) {
-                    val albumItem = root.optJSONObject("albumItem")
-                    if (isUsableOfficialAlbum(albumItem)) official = albumItem
-                }
-                val list = root.optJSONArray("musicList") ?: break
-                for (i in 0 until list.length()) {
-                    list.optJSONObject(i)?.let { SourceApi.songFrom(it, target) }?.let { songs += it }
-                }
-                if (root.optBoolean("isEnd", true)) break
-            }
-        }
-        if (official != null) {
-            val officialId = textOf(official, "id")
-            val keys = listOf(rawId, rawMid, officialId, officialId.substringAfterLast("~"))
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-            for (key in keys) rememberItem(target.id, key, official)
-        }
-        var distinct = songs.distinctBy { it.id }
-        if (distinct.isEmpty() && albumName.isNotBlank()) {
-            distinct = albumSongsByName(target, albumName, artistName)
-        }
-        if (distinct.isEmpty() && official == null && meta == null) return@withContext null
-
-        val created = epochMillis(
-            textOf(official, "createAt", "publishTime", "pubTime", "date")
-                .ifBlank { textOf(meta, "createAt", "publishTime", "pubTime", "date") },
-        )
-        if (platform == MusicFreePlatforms.MIGU && distinct.any { it.durationMs <= 0L }) {
-            val durations = runCatching { MetadataApi.miguAlbumDurations(rawId) }
-                .getOrDefault(emptyMap())
-            if (durations.isNotEmpty()) {
-                distinct = distinct.map { song ->
-                    val filled = durations[song.id] ?: 0L
-                    if (song.durationMs <= 0L && filled > 0L) {
-                        song.copy(durationMs = filled)
-                    } else {
-                        song
-                    }
-                }
-            }
-        }
-        val officialCover = CoverUrls.fromSource(textOf(official, "artwork", "coverImg"))
-        val metaCover = CoverUrls.fromSource(textOf(meta, "artwork", "coverImg"))
-        val sourceCover = officialCover.ifBlank { metaCover }
-        val officialCoverJob = if (sourceCover.isBlank()) {
-            async(Dispatchers.IO) {
-                runCatching { MetadataApi.albumCover(platform, rawId, rawMid) }.getOrDefault("")
-            }
-        } else null
-        val songCover = distinct.asSequence().map { it.cover }.firstOrNull { it.isNotBlank() }.orEmpty()
-        val cover = sourceCover.ifBlank { officialCoverJob?.await().orEmpty() }.ifBlank { songCover }
-
-        StreamApi.AlbumInfo(
-            id = rawId.ifBlank { rawMid },
-            name = textOf(official, "title", "name", "albumName")
-                .ifBlank { textOf(meta, "title", "name", "albumName") },
-            cover = cover,
-            artist = textOf(official, "artist", "singer", "author")
-                .ifBlank { textOf(meta, "artist", "singer", "author") }
-                .ifBlank { albumArtistFallback(distinct) },
-            publishDate = if (created > 0L) {
-                SimpleDateFormat("yyyy.MM.dd", Locale.getDefault()).format(Date(created))
-            } else {
-                ""
-            },
-            songs = distinct,
-            description = textOf(official, "description", "intro", "desc")
-                .ifBlank { textOf(meta, "description", "intro", "desc") },
-        )
+        empty ?: StreamApi.AlbumResult.Unavailable(when {
+            StreamApi.AlbumFailure.LOAD_FAILED in failures -> StreamApi.AlbumFailure.LOAD_FAILED
+            StreamApi.AlbumFailure.NOT_FOUND in failures -> StreamApi.AlbumFailure.NOT_FOUND
+            failures.isEmpty() || StreamApi.AlbumFailure.INSUFFICIENT_INFO in failures -> StreamApi.AlbumFailure.INSUFFICIENT_INFO
+            else -> StreamApi.AlbumFailure.UNSUPPORTED
+        })
     }
 }

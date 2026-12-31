@@ -31,7 +31,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,8 +42,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import moe.melody.music.music.StreamApi.SearchAlbum
-import moe.melody.music.music.StreamApi.SearchArtist
 import moe.melody.music.music.StreamApi.SearchPlaylist
 import moe.melody.music.music.SearchHistoryStore
 import moe.melody.music.music.Song
@@ -81,7 +78,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.concurrent.atomic.AtomicInteger
 
 @Composable
-fun ColumnScope.HyperSearchScreen(
+internal fun ColumnScope.HyperSearchScreen(
     query: String,
     onQueryText: (String) -> Unit,
     onPlaySongs: (List<Song>, Int) -> Unit,
@@ -90,6 +87,7 @@ fun ColumnScope.HyperSearchScreen(
     onOpenAlbum: (String, String, String, String) -> Unit,
     onOpenPlaylist: (SearchPlaylist) -> Unit,
     active: Boolean,
+    resultState: HyperSearchResultState,
     onScrollStrengthChange: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -97,38 +95,41 @@ fun ColumnScope.HyperSearchScreen(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
 
-    var searchedKeyword by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-    var pendingKeyword by remember { mutableStateOf("") }
-    var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var artists by remember { mutableStateOf<List<SearchArtist>>(emptyList()) }
-    var albums by remember { mutableStateOf<List<SearchAlbum>>(emptyList()) }
-    var playlists by remember { mutableStateOf<List<SearchPlaylist>>(emptyList()) }
+    var searchedKeyword by resultState.searchedKeyword
+    var loading by resultState.loading
+    var pendingKeyword by resultState.pendingKeyword
+    var songs by resultState.songs
+    var artists by resultState.artists
+    var albums by resultState.albums
+    var playlists by resultState.playlists
     var addingPlaylistIds by remember { mutableStateOf(setOf<String>()) }
-    var category by remember { mutableIntStateOf(0) }
-    var page by remember { mutableIntStateOf(1) }
-    var noMore by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var playlistPage by remember { mutableIntStateOf(1) }
-    var playlistsNoMore by remember { mutableStateOf(false) }
-    var loadingMorePlaylists by remember { mutableStateOf(false) }
+    var category by resultState.category
+    var page by resultState.page
+    var noMore by resultState.noMore
+    var loadingMore by resultState.loadingMore
+    var playlistPage by resultState.playlistPage
+    var playlistsNoMore by resultState.playlistsNoMore
+    var loadingMorePlaylists by resultState.loadingMorePlaylists
     val searchSeq = remember { AtomicInteger(0) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var songsPageJob by remember { mutableStateOf<Job?>(null) }
     var playlistsPageJob by remember { mutableStateOf<Job?>(null) }
-    val songListState = rememberLazyListState()
-    val artistListState = rememberLazyListState()
-    val albumListState = rememberLazyListState()
-    val playlistListState = rememberLazyListState()
-    val listStates = remember(songListState, artistListState, albumListState, playlistListState) {
-        listOf(songListState, artistListState, albumListState, playlistListState)
+    val freshListStates = listOf(rememberLazyListState(), rememberLazyListState(),
+        rememberLazyListState(), rememberLazyListState())
+    val listStates = remember(resultState) {
+        resultState.listStates ?: freshListStates.also { resultState.listStates = it }
     }
+    val songListState = listStates[0]
+    val playlistListState = listStates[3]
 
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val freshPagerState = rememberPagerState(pageCount = { 4 })
+    val pagerState = remember(resultState) {
+        resultState.pagerState ?: freshPagerState.also { resultState.pagerState = it }
+    }
     val searched = searchedKeyword.isNotBlank()
     val searchHistory by SearchHistoryStore.items.collectAsState()
     val searchPluginId = MusicLibrary.settings.collectAsState().value.searchPluginId
-    var searchedPluginId by remember { mutableStateOf(searchPluginId) }
+    var searchedPluginId by resultState.searchedPluginId
     val enabledPlugins by moe.melody.music.music.MusicFreePluginStore.plugins.collectAsState()
     val sourceMissing = remember(searchPluginId, enabledPlugins) {
         enabledPlugins.none { it.enabled && it.id == searchPluginId }
@@ -295,9 +296,6 @@ fun ColumnScope.HyperSearchScreen(
         val kw = query.trim()
         if (!active) {
             cancelSearchRequests()
-            delay(520)
-            clearSearchResults()
-            addingPlaylistIds = emptySet()
             return@LaunchedEffect
         }
         if (kw.isBlank()) {
@@ -458,11 +456,14 @@ fun ColumnScope.HyperSearchScreen(
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                LaunchedEffect(searchedKeyword) {
-                    if (searchedKeyword.isNotBlank()) {
+                LaunchedEffect(searchedKeyword, searchedPluginId) {
+                    if (searchedKeyword.isNotBlank() && (resultState.positionedKeyword != searchedKeyword ||
+                            resultState.positionedPluginId != searchedPluginId)) {
                         if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
 
                         listStates.forEach { it.scrollToItem(0) }
+                        resultState.positionedKeyword = searchedKeyword
+                        resultState.positionedPluginId = searchedPluginId
                     }
                 }
                 Box(modifier = Modifier.fillMaxSize()) {

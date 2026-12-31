@@ -118,10 +118,10 @@ internal val SearchBarBlockHeight: Dp =
 internal val SearchTabRowGap = 12.dp
 
 @Composable
-internal fun rememberGlassSearchProgress(expanded: Boolean): State<Float> {
+internal fun rememberGlassSearchProgress(expanded: Boolean, restoring: Boolean = false): State<Float> {
     val transition = updateTransition(expanded, label = "glassSearchProgress")
     return transition.animateFloat(
-        transitionSpec = { tween(400, easing = SearchModeEasing) },
+        transitionSpec = { tween(if (expanded && restoring) 0 else 400, easing = SearchModeEasing) },
         label = "glassSearchProgress",
     ) { if (it) 1f else 0f }
 }
@@ -174,6 +174,7 @@ internal fun GlassSearchOverlay(
     backdrop: LayerBackdrop,
     modifier: Modifier = Modifier,
     expanded: Boolean = false,
+    restoring: Boolean = false,
     label: String = "搜索歌曲、歌手和专辑...",
     query: String,
     onQueryChange: (String) -> Unit,
@@ -212,7 +213,7 @@ internal fun GlassSearchOverlay(
     val stillFading by remember(progress) { derivedStateOf { progress.value > 1f / 255f } }
     val active = expanded || stillFading
     LaunchedEffect(expanded) {
-        if (expanded) {
+        if (expanded && !restoring) {
             onQueryChange("")
 
             repeat(8) { attempt ->
@@ -354,7 +355,7 @@ internal fun GlassSearchOverlay(
                             textStyle = MiuixTheme.textStyles.body1.copy(color = colors.onSurface),
                             singleLine = true,
                             enabled = expanded,
-                            autoFocus = expanded,
+                            autoFocus = expanded && !restoring,
                             handle = fieldHandle,
                             onDone = { keyboard?.hide() },
 

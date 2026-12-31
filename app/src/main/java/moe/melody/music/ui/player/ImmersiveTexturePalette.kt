@@ -2,6 +2,7 @@ package moe.melody.music.ui.player
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -11,19 +12,31 @@ data class ImmersiveTexturePalette(
     val surface: Color,
     val left: Color,
     val right: Color,
+    val lightCorrection: Float = 0f,
 )
 
 internal object ImmersiveTexturePaletteExtractor {
     fun fromPixels(pixels: IntArray, width: Int, height: Int): ImmersiveTexturePalette? {
         val edge = sample(pixels, width, height, 0f, 1f, 0.84f, 1f) ?: return null
         val center = sample(pixels, width, height, 0.30f, 0.70f, 0.78f, 1f) ?: edge
-        val left = sample(pixels, width, height, 0.04f, 0.48f, 0.52f, 0.88f) ?: edge
-        val right = sample(pixels, width, height, 0.60f, 0.98f, 0.48f, 0.88f) ?: edge
+        // Side colours must come from the same lower edge being extended, rather than
+        // brighter artwork higher up that can turn into detached pools of colour.
+        val left = sample(pixels, width, height, 0.04f, 0.48f, 0.84f, 1f) ?: edge
+        val right = sample(pixels, width, height, 0.60f, 0.98f, 0.84f, 1f) ?: edge
+        val surface = matte(lerp(center, edge, 0.10f))
+        // Only washed-out, nearly white lower edges need extra depth. Keep normal
+        // coloured covers on the original recipe, including their brighter side washes.
+        val brightness = smoothstep(((surface.luminance() - 0.50f) / 0.30f).coerceIn(0f, 1f))
+        val chroma = maxOf(surface.red, surface.green, surface.blue) -
+            minOf(surface.red, surface.green, surface.blue)
+        val neutral = 1f - smoothstep(((chroma - 0.08f) / 0.20f).coerceIn(0f, 1f))
+        val correction = brightness * neutral
         return ImmersiveTexturePalette(
             edge = edge,
-            surface = matte(lerp(center, edge, 0.10f)),
-            left = matte(left),
-            right = matte(right),
+            surface = softenLightBackground(surface, correction),
+            left = softenLightBackground(matte(left), correction),
+            right = softenLightBackground(matte(right), correction),
+            lightCorrection = correction,
         )
     }
 
@@ -79,5 +92,18 @@ internal object ImmersiveTexturePaletteExtractor {
         val midtone = (1f - abs(brightness - 0.52f) / 0.43f).coerceIn(0f, 1f)
         val exposure = 1f - midtone * 0.18f
         return Color(color.red * exposure, color.green * exposure, color.blue * exposure)
+    }
+
+    private fun softenLightBackground(color: Color, correction: Float): Color {
+        val maxLuminance = 0.18f
+        if (correction <= 0f || color.luminance() <= maxLuminance) return color
+        var low = 0f
+        var high = 1f
+        repeat(16) {
+            val scale = (low + high) / 2f
+            val candidate = Color(color.red * scale, color.green * scale, color.blue * scale)
+            if (candidate.luminance() <= maxLuminance) low = scale else high = scale
+        }
+        return lerp(color, Color(color.red * low, color.green * low, color.blue * low), correction)
     }
 }

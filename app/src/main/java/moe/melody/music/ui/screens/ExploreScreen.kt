@@ -144,6 +144,8 @@ import moe.melody.music.music.CoverSize
 import moe.melody.music.music.CoverOverrideStore
 import androidx.compose.ui.text.font.FontWeight
 import moe.melody.music.music.MusicFreePluginStore
+import moe.melody.music.music.LocalLibrary
+import moe.melody.music.music.WebDavApi
 import moe.melody.music.music.NetCover
 import moe.melody.music.music.CoverLoader
 import moe.melody.music.music.StreamApi.SearchAlbum
@@ -204,10 +206,10 @@ private fun coveredRecommendations(songs: List<Song>): List<Song> = songs
     .distinctBy { it.id }
 
 @Composable
-fun ExploreScreen(
+internal fun ExploreScreen(
     onPlaySongs: (List<Song>, Int) -> Unit,
     onMore: (Song) -> Unit,
-    onOpenAlbum: (Song) -> Unit,
+    onOpenAlbum: (MusicContainerDestination.Album) -> Unit,
     onOpenPlaylist: (StreamApi.TrendItem) -> Unit = {},
     onOpenRecommendedPlaylists: () -> Unit = {},
     onOpenRankings: () -> Unit = {},
@@ -232,6 +234,8 @@ fun ExploreScreen(
     val history by MusicLibrary.history.collectAsState()
     val playlists by MusicLibrary.playlists.collectAsState()
     val favorites by MusicLibrary.favorites.collectAsState()
+    val localLibrarySongs by LocalLibrary.songs.collectAsState()
+    val cloudLibrarySongs = WebDavApi.cachedSongs()
     val followedArtists by MusicLibrary.followedArtists.collectAsState()
     val settings by MusicLibrary.settings.collectAsState()
     var showCustomize by remember { mutableStateOf(false) }
@@ -647,8 +651,11 @@ fun ExploreScreen(
                                                 refreshScope.launch { recommendPagerState.animateScrollToPage(index) }
                                             }
                                         }
+                                        val albumDestination = remember(song, coverUrl, localLibrarySongs, cloudLibrarySongs,
+                                            history, favorites, playlists) { recommendationAlbumDestination(song, coverUrl.orEmpty()) }
                                         RecommendCard(
                                             song = song,
+                                            albumDestination = albumDestination,
                                             coverUrl = coverUrl,
                                             background = coverUrl?.let { recommendColors[it] } ?: recommendFallback,
                                             active = active,
@@ -664,8 +671,8 @@ fun ExploreScreen(
                                                 if (pages.songAt(index) != null) onPlaySongs(pages.songs, index)
                                             } },
                                             modifier = Modifier.zIndex(depthOrder),
-                                            onClick = { performCardAction {
-                                                onOpenAlbum(song)
+                                            onClick = { album -> performCardAction {
+                                                onOpenAlbum(album)
                                             } },
                                         )
                                     }
@@ -1215,6 +1222,7 @@ private fun RecommendCardSkeleton(compact: Boolean, active: Boolean, modifier: M
 @Composable
 private fun RecommendCard(
     song: Song,
+    albumDestination: MusicContainerDestination.Album,
     coverUrl: String?,
     background: Color,
     modifier: Modifier = Modifier,
@@ -1224,23 +1232,12 @@ private fun RecommendCard(
     pageOffset: () -> Float,
     onMore: () -> Unit,
     onPlay: () -> Unit,
-    onClick: () -> Unit,
+    onClick: (MusicContainerDestination.Album) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val bounce = rememberChipBounce(interactionSource)
     val cardShape = rememberSquircleShape(28.dp)
-    val entry = remember(song) { StreamApi.entrySong(song) }
-    val albumDestination = remember(song, entry, coverUrl) {
-        MusicContainerDestination.Album(
-            name = entry.albumText,
-            artist = entry.artists.firstOrNull().orEmpty(),
-            albumId = entry.albumId,
-            pluginId = StreamApi.entryPluginId(song),
-            albumMid = entry.albumMid,
-            cover = coverUrl.orEmpty(),
-        )
-    }
     val foreground = if (background.luminance() > 0.179f) Color.Black else Color.White
     val secondary = foreground.copy(alpha = 0.66f)
     val highlightAlpha by animateFloatAsState(
@@ -1295,7 +1292,7 @@ private fun RecommendCard(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = { onClick(albumDestination) },
             ),
         cornerRadius = 28.dp,
         insideMargin = PaddingValues(14.dp),

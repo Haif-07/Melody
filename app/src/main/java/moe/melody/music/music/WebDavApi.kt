@@ -55,6 +55,13 @@ object WebDavApi {
         .build()
 
     @Volatile private var appContext: Context? = null
+    @Volatile private var songListing: Pair<String, List<Song>>? = null
+
+    private fun listingKey(): String =
+        "${baseUrl()}\u0000${settings().webdavUsername}\u0000${settings().webdavFullScan}\u0000${folderUrl()}"
+
+    /** Reuse the file library already loaded for this server, without a network request. */
+    fun cachedSongs(): List<Song> = songListing?.takeIf { configured() && it.first == listingKey() }?.second.orEmpty()
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -151,6 +158,7 @@ object WebDavApi {
     }
 
     suspend fun listSongs(): Result<List<Song>> = withContext(Dispatchers.IO) {
+        val key = listingKey()
         runCatching {
             if (!configured()) throw IOException("尚未配置 WebDAV 服务器")
             val target = if (settings().webdavFullScan) baseUrl() else folderUrl()
@@ -175,12 +183,14 @@ object WebDavApi {
                 .map { (path, size, modified) -> songWithTags(path, size, modified) }
                 .sortedBy { it.name.lowercase(Locale.US) }
                 .toList()
+                .also { if (key == listingKey()) songListing = key to it }
         }
     }
 
     suspend fun enrichSongs(songs: List<Song>, onUpdate: (List<Song>) -> Unit) =
         withContext(Dispatchers.IO) {
             val ctx = appContext ?: return@withContext
+            val key = listingKey()
             val current = songs.toMutableList()
             var unpublished = 0
             var publishedAt = SystemClock.elapsedRealtime()
@@ -198,6 +208,7 @@ object WebDavApi {
                 val now = SystemClock.elapsedRealtime()
                 if (unpublished >= 16 || now - publishedAt >= 250L) {
                     val snapshot = current.toList()
+                    if (key == listingKey()) songListing = key to snapshot
                     withContext(Dispatchers.Main) { onUpdate(snapshot) }
                     unpublished = 0
                     publishedAt = now
@@ -205,6 +216,7 @@ object WebDavApi {
             }
             if (unpublished > 0) {
                 val snapshot = current.toList()
+                if (key == listingKey()) songListing = key to snapshot
                 withContext(Dispatchers.Main) { onUpdate(snapshot) }
             }
         }

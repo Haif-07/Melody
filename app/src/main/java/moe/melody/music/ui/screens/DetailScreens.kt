@@ -107,6 +107,8 @@ import moe.melody.music.music.MusicLibrary
 import moe.melody.music.music.PlaylistCoverStore
 import moe.melody.music.music.Song
 import moe.melody.music.music.SavedAlbum
+import moe.melody.music.music.LibraryCollections
+import moe.melody.music.ui.components.ArtistPickerSheet
 import moe.melody.music.music.savedAlbumKey
 import moe.melody.music.music.WebDavApi
 import moe.melody.music.music.WallpaperManager
@@ -1776,6 +1778,7 @@ fun AlbumScreen(
     onPlay: (List<Song>, Int) -> Unit,
     onShuffle: (List<Song>) -> Unit = {},
     onMore: (Song) -> Unit,
+    onOpenArtist: (String) -> Unit = {},
 ) {
     val columns = songColumns()
     val savedAlbums by MusicLibrary.savedAlbums.collectAsState()
@@ -1789,21 +1792,35 @@ fun AlbumScreen(
         (sourceAlbum?.songs ?: librarySongs).let { it.isNotEmpty() && it.all(Song::isCloud) }
     val fileCollection = localCollection || cloudCollection
     val effectivePluginId = remember(pluginId, sourceAlbum, localCollection, cloudCollection) {
-        if (localCollection) "local" else if (cloudCollection) "cloud" else sourceAlbum?.pluginId ?: pluginId.ifBlank { StreamApi.activePlugin()?.id.orEmpty() }
+        if (localCollection) "local" else if (cloudCollection) "cloud" else sourceAlbum?.pluginId ?: pluginId
     }
     var songs by remember { mutableStateOf(sourceAlbum?.songs ?: librarySongs) }
     var loading by remember { mutableStateOf(sourceAlbum?.songs.isNullOrEmpty() && librarySongs.isEmpty()) }
+    var failure by remember { mutableStateOf<StreamApi.AlbumFailure?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
     var cover by remember { mutableStateOf(sourceAlbum?.cover?.ifBlank { null } ?: initialCover.ifBlank { null }) }
     var albumTitle by remember { mutableStateOf(sourceAlbum?.name ?: albumName) }
     var albumArtist by remember { mutableStateOf(sourceAlbum?.artist ?: artistName) }
     var resolvedAlbumId by remember { mutableStateOf(sourceAlbum?.albumId ?: albumId) }
     var resolvedAlbumMid by remember { mutableStateOf(sourceAlbum?.albumMid ?: albumMid) }
+    var resolvedPluginId by remember { mutableStateOf(effectivePluginId) }
     var publishDate by remember { mutableStateOf(sourceAlbum?.publishDate.orEmpty()) }
     var description by remember { mutableStateOf(sourceAlbum?.description.orEmpty()) }
     var showAlbumInfo by remember { mutableStateOf(false) }
-    LaunchedEffect(albumId, albumMid, effectivePluginId, albumName, artistName, librarySongs, sourceAlbum) {
+    var showAlbumArtists by remember { mutableStateOf(false) }
+    val albumArtists = remember(fileCollection, songs) {
+        if (fileCollection) LibraryCollections.albumArtists(songs) else emptyList()
+    }
+    val albumArtistSong = remember(fileCollection, songs, albumArtists) {
+        if (fileCollection && albumArtists.isNotEmpty()) {
+            songs.firstOrNull()?.copy(artists = albumArtists, artistIds = emptyList())
+        } else null
+    }
+    LaunchedEffect(albumId, albumMid, effectivePluginId, albumName, artistName, librarySongs, sourceAlbum, reload) {
+        failure = null
         if (fileCollection) {
             songs = sourceAlbum?.songs ?: librarySongs
+            albumArtist = LibraryCollections.albumArtists(songs).joinToString(" / ").ifBlank { "未知艺人" }
             cover = sourceAlbum?.cover?.ifBlank { null } ?: initialCover.ifBlank { null }
                 ?: songs.firstOrNull()?.let { StreamApi.coverUrl(it, CoverSize.LARGE.request) }?.ifBlank { null }
             loading = false
@@ -1820,33 +1837,38 @@ fun AlbumScreen(
             return@LaunchedEffect
         }
         loading = true
-        val info = runCatchingCancellable { StreamApi.albumInfo(albumId, effectivePluginId, albumMid, albumName, artistName) }.getOrNull()
-        if (info != null) {
+        val result = runCatchingCancellable {
+            StreamApi.albumInfo(sourceAlbum?.albumId ?: albumId, effectivePluginId,
+                sourceAlbum?.albumMid ?: albumMid, sourceAlbum?.name ?: albumName, sourceAlbum?.artist ?: artistName)
+        }.getOrNull() ?: StreamApi.AlbumResult.Unavailable(StreamApi.AlbumFailure.LOAD_FAILED)
+        if (result is StreamApi.AlbumResult.Success) {
+            val info = result.info
             songs = info.songs
             albumTitle = info.name.ifBlank { albumName }
             albumArtist = info.artist.ifBlank { artistName }
             cover = CoverResolver.forUrl(info.cover, CoverResolver.DETAIL).ifBlank { cover }
-            resolvedAlbumId = info.id.ifBlank { albumId }
-            resolvedAlbumMid = info.mid.ifBlank { albumMid }
+            resolvedAlbumId = info.id
+            resolvedAlbumMid = info.mid
+            resolvedPluginId = info.pluginId
             publishDate = info.publishDate
             description = info.description
-        }
+        } else if (result is StreamApi.AlbumResult.Unavailable) failure = result.reason
         loading = false
     }
     val candidateKey = remember(sourceAlbum?.key, fileCollection, cloudCollection, songs, albumTitle, albumArtist,
-        resolvedAlbumId, resolvedAlbumMid, effectivePluginId) { sourceAlbum?.key ?: if (fileCollection) {
+        resolvedAlbumId, resolvedAlbumMid, resolvedPluginId) { sourceAlbum?.key ?: if (fileCollection) {
         (if (cloudCollection) "cloud:" else "local:") + (songs.firstOrNull()?.let { moe.melody.music.music.LibraryCollections.albumFor(it, songs).key }
             ?: "$albumTitle\u0000$albumArtist")
-    } else savedAlbumKey(resolvedAlbumId, resolvedAlbumMid, albumTitle, albumArtist, effectivePluginId) }
+    } else savedAlbumKey(resolvedAlbumId, resolvedAlbumMid, albumTitle, albumArtist, resolvedPluginId) }
     val storedAlbum = savedAlbums.firstOrNull {
-        it.key == candidateKey || (!fileCollection && it.pluginId == effectivePluginId &&
+        it.key == candidateKey || (!fileCollection && it.pluginId == resolvedPluginId &&
             (it.albumId.isBlank() || resolvedAlbumId.isBlank()) &&
             it.name.equals(albumTitle, ignoreCase = true) && it.artist.equals(albumArtist, ignoreCase = true))
     }
     val album = SavedAlbum(
         key = storedAlbum?.key ?: candidateKey,
         name = albumTitle, artist = albumArtist, cover = cover.orEmpty(),
-        albumId = resolvedAlbumId, albumMid = resolvedAlbumMid, pluginId = effectivePluginId,
+        albumId = resolvedAlbumId, albumMid = resolvedAlbumMid, pluginId = resolvedPluginId,
         songs = songs, publishDate = publishDate, description = description,
     )
     val isSaved = savedAlbums.any { it.key == album.key }
@@ -1864,7 +1886,8 @@ fun AlbumScreen(
             header = {
                 MusicHeroHeader(
                     cover = cover, title = albumTitle, subtitle = albumArtist,
-                    summary = if (loading) "正在加载" else "${songs.size} 首歌曲" + if (publishDate.isNotBlank()) " · $publishDate" else "",
+                    summary = if (loading) "正在加载" else failure?.message
+                        ?: ("${songs.size} 首歌曲" + if (publishDate.isNotBlank()) " · $publishDate" else ""),
                     onPlay = { if (songs.isNotEmpty()) onPlay(songs, 0) },
                     onShuffle = { if (songs.isNotEmpty()) onShuffle(songs) },
                     actionIcon = if (isSaved) ImageVector.vectorResource(moe.melody.music.R.drawable.ic_collection_check)
@@ -1872,15 +1895,24 @@ fun AlbumScreen(
                     actionDescription = if (isSaved) "取消收藏专辑" else "收藏专辑",
                     onAction = { MusicLibrary.toggleSavedAlbum(album) }, selected = isSaved,
                     selectedActionColor = colors.primary,
-                    actionEnabled = isSaved || (!loading && albumTitle.isNotBlank()), description = description,
+                    actionEnabled = isSaved || (!loading && failure == null && albumTitle.isNotBlank()), description = description,
                     onInfo = { showAlbumInfo = true },
                     loading = loading,
+                    artists = if (fileCollection) albumArtists else null,
+                    onArtistsClick = if (albumArtistSong != null) ({ showAlbumArtists = true }) else null,
                 )
             },
         ) {
             val pendingTracks = loading && songs.isEmpty()
             val groups = songs.chunked(columns)
-            if (!loading && songs.isEmpty()) item { EmptyHint("暂无歌曲") }
+            if (!loading && songs.isEmpty()) item {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    EmptyHint(failure?.message ?: "暂无歌曲")
+                    if (failure?.retryable == true) {
+                        top.yukonga.miuix.kmp.basic.TextButton("重试", onClick = { reload++ })
+                    }
+                }
+            }
             items(count = if (pendingTracks) 4 else groups.size, key = { "album-tracks:$it" }) { groupIndex ->
                 Column {
                     androidx.compose.animation.Crossfade(targetState = pendingTracks,
@@ -1899,6 +1931,13 @@ fun AlbumScreen(
             }
         }
         AlbumWikiSheet(visible = showAlbumInfo, onDismiss = { showAlbumInfo = false }, text = description)
+        ArtistPickerSheet(
+            song = if (showAlbumArtists) albumArtistSong else null,
+            onDismiss = { showAlbumArtists = false },
+            onPick = { name, _ -> onOpenArtist(name) },
+            backdrop = detailBackdrop,
+            title = "专辑艺人",
+        )
     }
 }
 

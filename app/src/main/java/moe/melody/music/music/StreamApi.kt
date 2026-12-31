@@ -324,7 +324,21 @@ object StreamApi {
         val songs: List<Song>,
         val description: String = "",
         val mid: String = "",
+        val pluginId: String = "",
     )
+
+    enum class AlbumFailure(val message: String, val retryable: Boolean = false) {
+        LOAD_FAILED("专辑信息加载失败", retryable = true),
+        INSUFFICIENT_INFO("专辑资料不足，无法查询曲目"),
+        UNSUPPORTED("已启用音源不支持专辑查询"),
+        NOT_FOUND("未找到匹配的专辑"),
+        NO_ENABLED_SOURCE("暂无已启用的音源"),
+    }
+
+    sealed interface AlbumResult {
+        data class Success(val info: AlbumInfo) : AlbumResult
+        data class Unavailable(val reason: AlbumFailure) : AlbumResult
+    }
 
     @Volatile
     private var activePluginId: String = ""
@@ -977,7 +991,7 @@ object StreamApi {
         albumMid: String = "",
         albumName: String = "",
         artistName: String = "",
-    ): AlbumInfo? = SourceAlbum.info(albumId, albumMid, pluginId, albumName, artistName)
+    ): AlbumResult = SourceAlbum.info(albumId, albumMid, pluginId, albumName, artistName)
 
     private class AutoState(var order: List<String>, var index: Int)
 
@@ -1079,8 +1093,7 @@ object StreamApi {
     fun entrySong(song: Song): Song = sourceOverrides[song.id]?.matched ?: song
 
     fun entryPluginId(song: Song): String =
-        sourceOverrides[song.id]?.pluginId
-            ?: MusicFreeRuntime.parseSource(song.source)?.second.orEmpty()
+        streamPluginId(song).orEmpty()
 
     fun needsSourceRematch(song: Song): Boolean {
         if (!song.isMusicFree) return false
