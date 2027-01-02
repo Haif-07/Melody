@@ -58,6 +58,7 @@ import top.yukonga.miuix.kmp.icon.symbol.BackupData
 import top.yukonga.miuix.kmp.icon.symbol.CloudFill
 import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
 import top.yukonga.miuix.kmp.icon.symbol.FolderFill
+import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.MyDevice
 import top.yukonga.miuix.kmp.icon.symbol.PhoneIcon
@@ -95,6 +96,7 @@ fun SettingsScreen(
     onOpenScanMusic: () -> Unit = {},
     onOpenCloudServerSettings: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
+    onOpenSponsor: () -> Unit = {},
     onOpenCheckUpdate: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
@@ -230,6 +232,12 @@ fun SettingsScreen(
         }
         item {
             SettingsSection {
+                ArrowPreference(
+                    title = "赞助项目",
+                    summary = "支持开发与维护",
+                    startAction = { SettingsBadge(SettingsBadgePink, MiuixIcons.Symbol.FavoritesFill) },
+                    onClick = onOpenSponsor,
+                )
                 ArrowPreference(
                     title = "关于应用",
                     startAction = { SettingsBadge(SettingsBadgeGray, MiuixIcons.Symbol.MyDevice) },

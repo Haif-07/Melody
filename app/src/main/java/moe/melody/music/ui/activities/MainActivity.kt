@@ -221,6 +221,7 @@ import moe.melody.music.ui.screens.AlbumScreen
 import moe.melody.music.ui.screens.HyperSearchResultState
 import moe.melody.music.ui.screens.ArtistSearchResultState
 import moe.melody.music.ui.screens.AboutAppScreen
+import moe.melody.music.ui.screens.SponsorScreen
 import moe.melody.music.music.UpdateDownload
 import moe.melody.music.ui.screens.CheckUpdateScreen
 import moe.melody.music.ui.screens.ArtistScreen
@@ -408,6 +409,7 @@ private sealed interface MusicRoute : NavKey {
     data class ScanMusic(override val navId: Long = 0L) : MusicRoute
     data class CloudServerSettings(override val navId: Long = 0L) : MusicRoute
     data class AboutApp(override val navId: Long = 0L) : MusicRoute
+    data class Sponsor(override val navId: Long = 0L) : MusicRoute
     data class CheckUpdate(override val navId: Long = 0L) : MusicRoute
 }
 
@@ -735,6 +737,7 @@ fun MelodyApp() {
             is MusicRoute.ScanMusic -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.CloudServerSettings -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.AboutApp -> target.copy(navId = routeSeq.incrementAndGet())
+            is MusicRoute.Sponsor -> target.copy(navId = routeSeq.incrementAndGet())
             is MusicRoute.CheckUpdate -> target.copy(navId = routeSeq.incrementAndGet())
         }
 
@@ -1906,6 +1909,7 @@ fun MelodyApp() {
                                 onOpenScanMusic = { navigateFromPlayer(MusicRoute.ScanMusic()) },
                                 onOpenCloudServerSettings = { navigateFromPlayer(MusicRoute.CloudServerSettings()) },
                                 onOpenAbout = { navigateFromPlayer(MusicRoute.AboutApp()) },
+                                onOpenSponsor = { navigateFromPlayer(MusicRoute.Sponsor()) },
                                 onOpenCheckUpdate = { navigateFromPlayer(MusicRoute.CheckUpdate()) },
                             )
 
@@ -2117,6 +2121,7 @@ fun MelodyApp() {
                             onOpenScanMusic = { navigateFromPlayer(MusicRoute.ScanMusic()) },
                             onOpenCloudServerSettings = { navigateFromPlayer(MusicRoute.CloudServerSettings()) },
                             onOpenAbout = { navigateFromPlayer(MusicRoute.AboutApp()) },
+                            onOpenSponsor = { navigateFromPlayer(MusicRoute.Sponsor()) },
                             onOpenCheckUpdate = { navigateFromPlayer(MusicRoute.CheckUpdate()) },
                         )
                     },
@@ -2496,6 +2501,14 @@ fun MelodyApp() {
             entry<MusicRoute.AboutApp> {
                 NavPage { pageBackdrop ->
                     AboutAppScreen(
+                        onBack = { popRoute() },
+                        backdrop = pageBackdrop,
+                    )
+                }
+            }
+            entry<MusicRoute.Sponsor> {
+                NavPage { pageBackdrop ->
+                    SponsorScreen(
                         onBack = { popRoute() },
                         backdrop = pageBackdrop,
                     )

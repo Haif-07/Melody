@@ -320,7 +320,7 @@ private fun rememberLogoBlend(): List<BlendColorEntry> {
 }
 
 @Composable
-private fun AboutLogoIcon(backdrop: LayerBackdrop, modifier: Modifier = Modifier) {
+internal fun AboutLogoIcon(backdrop: LayerBackdrop, modifier: Modifier = Modifier) {
     val advanced = LocalAdvancedMaterialEnabled.current
     val logoBlend = rememberLogoBlend()
     MelodyLogo(
@@ -342,7 +342,7 @@ private fun AboutLogoIcon(backdrop: LayerBackdrop, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun AboutLogoTitle(
+internal fun AboutLogoTitle(
     text: String,
     backdrop: LayerBackdrop,
     modifier: Modifier = Modifier,
@@ -372,7 +372,7 @@ private fun AboutLogoTitle(
 }
 
 @Composable
-private fun AboutSection(
+internal fun AboutSection(
     title: String,
     backdrop: LayerBackdrop,
     content: @Composable ColumnScope.() -> Unit,
